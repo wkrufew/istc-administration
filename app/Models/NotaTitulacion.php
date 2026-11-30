@@ -233,20 +233,18 @@ class NotaTitulacion extends Model
 
         if (! $carrera) return false;
 
-        foreach ($carrera->semestres as $semestre) {
-            foreach ($semestre->materias as $materia) {
-                $aprobada = \App\Models\Calificacion::whereHas('detalleMatricula', function ($q) use ($userId, $materia) {
-                    $q->where('user_id', $userId)
-                        ->where('materia_id', $materia->id);
-                })
-                    ->where('estado_final', 'Aprobado')
-                    ->exists();
+        $materiaIds = $carrera->semestres->flatMap->materias->pluck('id')->unique()->values();
+        if ($materiaIds->isEmpty()) return true;
 
-                if (! $aprobada) return false;
-            }
-        }
+        // Cuántas materias de la malla tienen alguna calificación aprobada: una sola consulta
+        // (antes: una por materia)
+        $aprobadas = \App\Models\DetalleMatricula::where('user_id', $userId)
+            ->whereIn('materia_id', $materiaIds)
+            ->whereHas('calificaciones', fn($q) => $q->where('estado_final', 'Aprobado'))
+            ->distinct()
+            ->count('materia_id');
 
-        return true;
+        return $aprobadas === $materiaIds->count();
     }
 
     // =========================================================================

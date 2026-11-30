@@ -35,20 +35,25 @@ class ActaController extends Controller
         $semestresData      = [];
         $promediosSemestres = [];
 
+        // La inscripción más reciente de cada materia de la malla, en una sola consulta
+        // (antes: una consulta por materia, ~40 por carrera)
+        // Solo notas publicadas por el docente (los borradores no se muestran al estudiante)
+        $ultimoDetalle = DetalleMatricula::with(['calificaciones' => fn($q) => $q->where('es_borrador', false)->orderByDesc('numero_intento')])
+            ->where('user_id', $userId)
+            ->whereIn('materia_id', $semestres->flatMap->materias->pluck('id')->unique())
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->get()
+            ->unique('materia_id')
+            ->keyBy('materia_id');
+
         foreach ($semestres as $semestre) {
             $materiasData       = [];
             $notasSemestre      = [];
             $semestretieneDatos = false;
 
             foreach ($semestre->materias->sortBy('name') as $materia) {
-                $detalle = DetalleMatricula::with([
-                    'calificaciones' => fn($q) => $q->orderByDesc('numero_intento'),
-                    'paralelo',
-                ])
-                    ->where('user_id', $userId)
-                    ->where('materia_id', $materia->id)
-                    ->latest()
-                    ->first();
+                $detalle = $ultimoDetalle->get($materia->id);
 
                 $calificacion = $detalle?->calificaciones->first();
 

@@ -217,6 +217,100 @@
         </div>
 
         {{-- ======================================================================
+             SALDO A FAVOR del estudiante filtrado (pago adelantado)
+             ====================================================================== --}}
+        @if ($this->saldosAFavor->isNotEmpty())
+            <div class="mb-6 rounded-xl border border-emerald-200 dark:border-emerald-700/50 bg-emerald-50/60 dark:bg-emerald-900/10 p-4">
+                <div class="flex items-center justify-between gap-3 flex-wrap mb-3">
+                    <div>
+                        <h3 class="text-sm font-semibold text-emerald-800 dark:text-emerald-300">Saldo a favor</h3>
+                        <p class="text-xs text-emerald-700/80 dark:text-emerald-400/80">Dinero ya pagado que se aplica solo en sus próximas matrículas: primero a la matrícula y luego a las cuotas.</p>
+                    </div>
+                    <p class="text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                        ${{ number_format($this->saldosAFavor->sum('disponible'), 2) }} <span class="text-xs font-medium">disponible</span>
+                    </p>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full text-xs">
+                        <thead>
+                            <tr class="text-left text-emerald-800/70 dark:text-emerald-300/70 uppercase tracking-wide">
+                                <th class="py-1.5 pr-3 font-semibold">Origen</th>
+                                <th class="py-1.5 pr-3 font-semibold">Pagado el</th>
+                                <th class="py-1.5 pr-3 font-semibold text-right">Monto</th>
+                                <th class="py-1.5 pr-3 font-semibold text-right">Usado</th>
+                                <th class="py-1.5 pr-3 font-semibold text-right">Disponible</th>
+                                <th class="py-1.5 pr-3 font-semibold">Estado</th>
+                                <th class="py-1.5"></th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-emerald-100 dark:divide-emerald-800/40">
+                            @foreach ($this->saldosAFavor as $s)
+                                <tr class="text-gray-700 dark:text-gray-200 align-top">
+                                    <td class="py-2 pr-3">
+                                        {{ $s['origen'] }}
+                                        @if ($s['matricula'])<span class="text-gray-400"> · {{ $s['matricula'] }}</span>@endif
+                                    </td>
+                                    <td class="py-2 pr-3 whitespace-nowrap">{{ $s['fecha'] ?? '—' }} <span class="text-gray-400">· {{ $s['metodo'] }}</span></td>
+                                    <td class="py-2 pr-3 text-right tabular-nums">${{ number_format($s['monto'], 2) }}</td>
+                                    <td class="py-2 pr-3 text-right tabular-nums">${{ number_format($s['usado'], 2) }}</td>
+                                    <td class="py-2 pr-3 text-right tabular-nums font-semibold">${{ number_format($s['disponible'], 2) }}</td>
+                                    <td class="py-2 pr-3">
+                                        <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold
+                                            {{ match ($s['estado']) {
+                                                'vigente' => 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
+                                                'anulado' => 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
+                                                default   => 'bg-gray-100 text-gray-600 dark:bg-slate-700 dark:text-gray-300',
+                                            } }}">{{ ['vigente' => 'Vigente', 'agotado' => 'Usado por completo', 'anulado' => 'Anulado'][$s['estado']] ?? $s['estado'] }}</span>
+                                        @if ($s['estado'] === 'anulado')
+                                            <p class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">${{ number_format($s['monto_anulado'], 2) }} · {{ $s['motivo'] }}</p>
+                                        @endif
+                                    </td>
+                                    <td class="py-2 text-right">
+                                        @can('cancelar_matriculas')
+                                            @if ($s['estado'] === 'vigente' && $s['disponible'] > 0 && $anularSaldoId !== $s['id'])
+                                                <button wire:click="iniciarAnulacionSaldo({{ $s['id'] }})"
+                                                    class="text-xs font-medium text-red-600 dark:text-red-400 hover:underline">Anular</button>
+                                            @endif
+                                        @endcan
+                                    </td>
+                                </tr>
+                                @if ($anularSaldoId === $s['id'])
+                                    <tr>
+                                        <td colspan="7" class="pb-3">
+                                            <div class="rounded-lg border border-red-200 dark:border-red-800/60 bg-white dark:bg-slate-900 p-3 space-y-2">
+                                                <p class="text-xs text-gray-700 dark:text-gray-300">
+                                                    Se anulan los <strong>${{ number_format($s['disponible'], 2) }}</strong> disponibles (por ejemplo, porque se le devolvió el dinero). Lo ya usado no cambia. Queda en auditoría.
+                                                </p>
+                                                <textarea wire:model="motivoAnulacionSaldo" rows="2" placeholder="Motivo de la anulación"
+                                                    class="w-full rounded-lg border-gray-300 dark:border-slate-600 dark:bg-slate-800 dark:text-gray-100 text-xs"></textarea>
+                                                @error('motivoAnulacionSaldo') <p class="text-xs text-red-600">{{ $message }}</p> @enderror
+                                                <div class="flex justify-end gap-2">
+                                                    <button wire:click="cancelarAnulacionSaldo" class="px-3 py-1.5 text-xs rounded-lg border border-gray-300 dark:border-slate-600 text-gray-600 dark:text-gray-300">Cancelar</button>
+                                                    <button wire:click="anularSaldo" wire:loading.attr="disabled" class="px-3 py-1.5 text-xs rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold">Anular saldo</button>
+                                                </div>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                @endif
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        @endif
+
+        {{-- ======================================================================
+             CUADRE DE CARRERA del estudiante filtrado
+             ====================================================================== --}}
+        @if ($this->cuadres->isNotEmpty())
+            <div class="mb-6 grid grid-cols-1 xl:grid-cols-2 gap-4">
+                @foreach ($this->cuadres as $cuadre)
+                    <x-cuadre-carrera :cuadre="$cuadre" />
+                @endforeach
+            </div>
+        @endif
+
+        {{-- ======================================================================
              TABLA DE OBLIGACIONES
              ====================================================================== --}}
         <div
@@ -657,42 +751,20 @@
                                     </div>
                                 </div>
 
-                                {{-- Desglose inscripción + total acumulado --}}
-                                @if ($obligInscripcionModal)
-                                    @php $totalACobrar = $obligacionSeleccionada->saldo + $obligInscripcionModal->monto_final; @endphp
-                                    <div class="mt-3 pt-3 border-t border-dashed border-amber-300 dark:border-amber-700 space-y-1.5 text-xs">
-                                        <div class="flex justify-between text-gray-600 dark:text-gray-400">
-                                            <span>Saldo matrícula</span>
-                                            <span class="font-medium">${{ number_format($obligacionSeleccionada->saldo, 2) }}</span>
-                                        </div>
-                                        <div class="flex justify-between text-amber-700 dark:text-amber-400">
-                                            <span>Inscripción (primera matrícula)</span>
-                                            <span class="font-medium">${{ number_format($obligInscripcionModal->monto_final, 2) }}</span>
-                                        </div>
-                                        <div class="flex justify-between font-bold text-sm text-gray-900 dark:text-gray-100 pt-1 border-t border-gray-200 dark:border-slate-600">
-                                            <span>Total a cobrar</span>
-                                            <span class="text-blue-700 dark:text-blue-400">${{ number_format($totalACobrar, 2) }}</span>
-                                        </div>
-                                    </div>
-                                @endif
                             </div>
 
-                            {{-- Inscripción auto-liquidada (solo si es MATRICULA con inscripción pendiente) --}}
-                            @if ($obligInscripcionModal)
+                            {{-- Comprobantes en revisión: evitar cobrar dos veces el mismo dinero --}}
+                            @if ($this->enRevisionCaja['cantidad'] > 0)
                                 <div class="flex items-start gap-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700/50 rounded-lg p-3 text-sm">
                                     <svg class="w-4 h-4 text-amber-500 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                            d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                            d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                                     </svg>
-                                    <div>
-                                        <p class="font-semibold text-amber-800 dark:text-amber-300">
-                                            Incluye liquidación de Inscripción
-                                        </p>
-                                        <p class="text-amber-700 dark:text-amber-400 mt-0.5">
-                                            Al registrar este pago se liquidará automáticamente el valor de inscripción de
-                                            <span class="font-bold">${{ number_format($obligInscripcionModal->monto_final, 2) }}</span>.
-                                        </p>
-                                    </div>
+                                    <p class="text-amber-800 dark:text-amber-300">
+                                        Este estudiante tiene <strong>{{ $this->enRevisionCaja['cantidad'] }} comprobante(s)</strong> por
+                                        <strong>${{ number_format($this->enRevisionCaja['monto'], 2) }}</strong> esperando revisión.
+                                        Revísalos antes de cobrar para no registrar el mismo pago dos veces.
+                                    </p>
                                 </div>
                             @endif
 
@@ -710,13 +782,39 @@
                                 <div class="relative">
                                     <span
                                         class="absolute inset-y-0 left-3 flex items-center text-gray-500 dark:text-gray-400 font-medium">$</span>
-                                    <input type="number" wire:model="montoPago" step="0.01" min="0.01"
-                                        max="{{ $obligacionSeleccionada->saldo + ($obligInscripcionModal?->saldo ?? 0) }}"
+                                    @php $repartoCaja = $this->repartoCaja; @endphp
+                                    <input type="number" wire:model.live.debounce.400ms="montoPago" step="0.01" min="0.01"
+                                        max="{{ $repartoCaja['alcance'] }}"
                                         class="w-full pl-8 rounded-lg border-gray-300 dark:border-slate-600 dark:bg-slate-800 dark:text-gray-100 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-sm">
                                 </div>
+                                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                                    Hasta <strong class="tabular-nums">${{ number_format($repartoCaja['alcance'], 2) }}</strong>:
+                                    lo que sobre de esta obligación pasa a matrícula, arrastres, reintegro, inscripción y cuotas, en ese orden.
+                                </p>
                                 @error('montoPago')
                                     <p class="mt-1 text-xs text-red-600 dark:text-red-400">{{ $message }}</p>
                                 @enderror
+
+                                @if (count($repartoCaja['partes']) > 1 || $repartoCaja['sobrante'] > 0)
+                                    <div class="mt-3 rounded-lg border border-blue-100 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-900/20 p-3">
+                                        <p class="text-xs font-semibold text-blue-900 dark:text-blue-300 uppercase tracking-wide mb-1.5">Cómo se aplicará</p>
+                                        <ul class="space-y-1 text-xs">
+                                            @foreach ($repartoCaja['partes'] as $parte)
+                                                <li class="flex justify-between gap-3">
+                                                    <span class="text-gray-700 dark:text-gray-300">{{ $parte['concepto'] }}@if ($parte['periodo']) <span class="text-gray-400">· {{ $parte['periodo'] }}</span>@endif</span>
+                                                    <span class="tabular-nums font-semibold {{ $parte['queda_pagado'] ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400' }}">
+                                                        ${{ number_format($parte['monto'], 2) }} {{ $parte['queda_pagado'] ? '✔' : '(parcial)' }}
+                                                    </span>
+                                                </li>
+                                            @endforeach
+                                        </ul>
+                                        @if ($repartoCaja['sobrante'] > 0)
+                                            <p class="text-xs text-red-600 dark:text-red-400 mt-1.5">
+                                                Sobran ${{ number_format($repartoCaja['sobrante'], 2) }}: el estudiante no debe tanto. Ajusta el monto.
+                                            </p>
+                                        @endif
+                                    </div>
+                                @endif
                             </div>
 
                             {{-- Método de pago --}}
@@ -849,7 +947,7 @@
                                 </div>
                                 @if ($pagoSeleccionado->comprobante_path)
                                     <div class="pt-1">
-                                        <a href="{{ asset('storage/' . $pagoSeleccionado->comprobante_path) }}"
+                                        <a href="{{ \App\Support\ArchivoPrivado::url($pagoSeleccionado->comprobante_path) }}"
                                             target="_blank"
                                             class="inline-flex items-center text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 text-xs font-medium underline">
                                             <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor"
@@ -862,6 +960,40 @@
                                     </div>
                                 @endif
                             </div>
+
+                            {{-- Cómo se aplicará si se aprueba ahora (con los datos de este momento) --}}
+                            @if ($previaVerificacion)
+                                <div class="rounded-lg border border-blue-100 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-900/20 p-3">
+                                    <p class="text-xs font-semibold text-blue-900 dark:text-blue-300 uppercase tracking-wide mb-1.5">Al aprobar se aplicará así</p>
+                                    @if (count($previaVerificacion['partes']))
+                                        <ul class="space-y-1 text-xs">
+                                            @foreach ($previaVerificacion['partes'] as $parte)
+                                                <li class="flex justify-between gap-3">
+                                                    <span class="text-gray-700 dark:text-gray-300">{{ $parte['concepto'] }}@if ($parte['periodo']) <span class="text-gray-400">· {{ $parte['periodo'] }}</span>@endif</span>
+                                                    <span class="tabular-nums font-semibold {{ $parte['queda_pagado'] ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400' }}">
+                                                        ${{ number_format($parte['monto'], 2) }} {{ $parte['queda_pagado'] ? '✔' : '(parcial)' }}
+                                                    </span>
+                                                </li>
+                                            @endforeach
+                                        </ul>
+                                    @else
+                                        <p class="text-xs text-gray-600 dark:text-gray-400">El estudiante ya no debe nada que este comprobante pueda cubrir.</p>
+                                    @endif
+                                </div>
+
+                                @if ($previaVerificacion['sobrante'] > 0)
+                                    <div class="rounded-lg border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm">
+                                        <p class="font-semibold text-amber-900 dark:text-amber-300">
+                                            Sobran ${{ number_format($previaVerificacion['sobrante'], 2) }}: el estudiante ya no debe tanto.
+                                        </p>
+                                        <p class="text-amber-800 dark:text-amber-400 text-xs mt-1">
+                                            ¿Es dinero nuevo o es el mismo pago que ya se registró (por ejemplo, cobrado en caja)?
+                                            Si es dinero nuevo, lo que sobra queda como <strong>saldo a favor</strong> y se aplica en su próxima matrícula.
+                                            Si es el mismo pago, recházalo como duplicado.
+                                        </p>
+                                    </div>
+                                @endif
+                            @endif
 
                             <div>
                                 <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">
@@ -881,18 +1013,31 @@
                                     class="px-4 py-2 text-sm text-gray-600 dark:text-gray-300 bg-white dark:bg-slate-800 border border-gray-300 dark:border-slate-600 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-700 transition">
                                     Cancelar
                                 </button>
-                                <div class="flex space-x-2">
-                                    <button wire:click="rechazarPago" wire:loading.attr="disabled"
-                                        class="px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition disabled:opacity-50">
-                                        <span wire:loading.remove wire:target="rechazarPago">✗ Rechazar</span>
-                                        <span wire:loading wire:target="rechazarPago">...</span>
-                                    </button>
-                                    <button wire:click="aprobarPago" wire:loading.attr="disabled"
-                                        class="px-4 py-2 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-lg transition disabled:opacity-50">
-                                        <span wire:loading.remove wire:target="aprobarPago">✓ Aprobar</span>
-                                        <span wire:loading wire:target="aprobarPago">...</span>
-                                    </button>
-                                </div>
+                                @if (($previaVerificacion['sobrante'] ?? 0) > 0)
+                                    <div class="flex flex-wrap justify-end gap-2">
+                                        <button wire:click="rechazarDuplicado" wire:loading.attr="disabled"
+                                            class="px-3 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition disabled:opacity-50">
+                                            Es duplicado: rechazar
+                                        </button>
+                                        <button wire:click="aprobarPago(true)" wire:loading.attr="disabled"
+                                            class="px-3 py-2 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-lg transition disabled:opacity-50">
+                                            Es dinero nuevo: aprobar
+                                        </button>
+                                    </div>
+                                @else
+                                    <div class="flex space-x-2">
+                                        <button wire:click="rechazarPago" wire:loading.attr="disabled"
+                                            class="px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition disabled:opacity-50">
+                                            <span wire:loading.remove wire:target="rechazarPago">✗ Rechazar</span>
+                                            <span wire:loading wire:target="rechazarPago">...</span>
+                                        </button>
+                                        <button wire:click="aprobarPago" wire:loading.attr="disabled"
+                                            class="px-4 py-2 text-sm font-semibold text-white bg-green-600 hover:bg-green-700 rounded-lg transition disabled:opacity-50">
+                                            <span wire:loading.remove wire:target="aprobarPago">✓ Aprobar</span>
+                                            <span wire:loading wire:target="aprobarPago">...</span>
+                                        </button>
+                                    </div>
+                                @endif
                             </div>
                         </div>
                     </div>
@@ -1012,13 +1157,17 @@
 
                                     {{-- Lado derecho --}}
                                     <div class="text-right space-y-2 ml-4 flex-shrink-0">
-                                        <p class="text-lg font-bold text-gray-900 dark:text-gray-100">
-                                            ${{ number_format($pago->monto, 2) }}
-                                        </p>
+                                        @if ($pago->paso_a_saldo)
+                                            <p class="text-sm font-semibold text-emerald-700 dark:text-emerald-400">Pasó a saldo a favor</p>
+                                        @else
+                                            <p class="text-lg font-bold text-gray-900 dark:text-gray-100">
+                                                ${{ number_format($pago->monto, 2) }}
+                                            </p>
+                                        @endif
 
                                         <div class="flex flex-col space-y-1 items-end">
                                             @if ($pago->comprobante_path)
-                                                <a href="{{ asset('storage/' . $pago->comprobante_path) }}"
+                                                <a href="{{ \App\Support\ArchivoPrivado::url($pago->comprobante_path) }}"
                                                     target="_blank"
                                                     class="inline-flex items-center text-xs text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 font-medium transition">
                                                     <svg class="w-3.5 h-3.5 mr-1" fill="none"
@@ -1069,8 +1218,8 @@
              ====================================================================== --}}
         @if ($showModalPagoGeneral)
             @php
-                $pendientesPG = $this->obligacionesPendientesPG;
-                $totalDeudaPG = $pendientesPG->sum(fn($ob) => $ob->saldo);
+                $resumenPG    = $this->resumenPG;
+                $totalDeudaPG = $resumenPG['alcance'];
             @endphp
             <div class="fixed inset-0 z-50 flex items-center justify-center p-4" style="z-index:99999">
                 <div class="fixed inset-0 bg-gray-900 bg-opacity-60 dark:bg-opacity-80" wire:click="cerrarModalPagoGeneral"></div>
@@ -1081,7 +1230,7 @@
                     <div class="flex-shrink-0 bg-gray-800 dark:bg-slate-800 px-6 py-4 rounded-t-xl flex justify-between items-center">
                         <div>
                             <h3 class="text-white font-semibold">Pago General de Obligaciones</h3>
-                            <p class="text-gray-400 text-xs mt-0.5">Distribución automática — de más antigua a más reciente</p>
+                            <p class="text-gray-400 text-xs mt-0.5">Matrícula, arrastres, reintegro e inscripción primero; luego cuotas de la más antigua a la más nueva</p>
                         </div>
                         <button wire:click="cerrarModalPagoGeneral" class="text-gray-400 hover:text-white transition">
                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1096,8 +1245,8 @@
                         <div class="bg-gray-50 dark:bg-slate-800 rounded-lg p-4">
                             <div class="grid grid-cols-2 gap-4 text-center">
                                 <div>
-                                    <p class="text-gray-500 dark:text-gray-400 text-xs uppercase tracking-wide mb-1">Cuotas pendientes</p>
-                                    <p class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ $pendientesPG->count() }}</p>
+                                    <p class="text-gray-500 dark:text-gray-400 text-xs uppercase tracking-wide mb-1">Obligaciones pendientes</p>
+                                    <p class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ $resumenPG['cantidad'] }}</p>
                                 </div>
                                 <div>
                                     <p class="text-gray-500 dark:text-gray-400 text-xs uppercase tracking-wide mb-1">Deuda total</p>
@@ -1105,6 +1254,14 @@
                                 </div>
                             </div>
                         </div>
+
+                        @if ($this->enRevisionCaja['cantidad'] > 0)
+                            <p class="text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700/50 rounded-lg p-3">
+                                Este estudiante tiene <strong>{{ $this->enRevisionCaja['cantidad'] }} comprobante(s)</strong> por
+                                <strong>${{ number_format($this->enRevisionCaja['monto'], 2) }}</strong> esperando revisión.
+                                Revísalos antes de cobrar para no registrar el mismo pago dos veces.
+                            </p>
+                        @endif
 
                         {{-- Monto a pagar --}}
                         <div>

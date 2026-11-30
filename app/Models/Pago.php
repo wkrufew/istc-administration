@@ -19,6 +19,10 @@ class Pago extends Model
         'descripcion',
         'datos_gateway',
         'comprobante_path',
+        'saldo_a_favor_id',
+        'pago_origen_id',
+        'motivo_rechazo',   // lo escribe secretaría al rechazar (la app lo muestra con "Volver a enviar")
+        'clave_envio',      // clave única de cada envío desde la app (evita duplicados al reintentar)
     ];
 
     protected $casts = [
@@ -80,6 +84,15 @@ class Pago extends Model
         });
     } */
 
+    /**
+     * Número temporal hasta conocer el id (el definitivo lo lleva). Es único: antes todos se
+     * creaban como "TEMP" y, como la columna es única, dos pagos guardados al mismo tiempo chocaban.
+     */
+    public static function numeroProvisional(): string
+    {
+        return 'TMP-' . \Illuminate\Support\Str::uuid();
+    }
+
     /*
     |--------------------------------------------------------------------------
     | RELACIONES
@@ -89,6 +102,36 @@ class Pago extends Model
     public function obligacion()
     {
         return $this->belongsTo(ObligacionesFinanciera::class, 'obligacion_id');
+    }
+
+    /** Saldo a favor del que salió este pago (null = dinero recibido en el momento). */
+    public function saldoAFavor()
+    {
+        return $this->belongsTo(SaldoAFavor::class, 'saldo_a_favor_id');
+    }
+
+    /** Comprobante del que salió esta parte (null = es el pago original). */
+    public function pagoOrigen()
+    {
+        return $this->belongsTo(Pago::class, 'pago_origen_id');
+    }
+
+    /** Saldos a favor que salieron de este pago (excedente, retiro o descuento de beca). */
+    public function saldosGenerados()
+    {
+        return $this->hasMany(SaldoAFavor::class, 'pago_id');
+    }
+
+    /** Aprobado sin monto: todo lo que se pagó pasó a saldo a favor (se muestra así, no como $0). */
+    public function getPasoASaldoAttribute(): bool
+    {
+        return $this->estado === self::ESTADO_APROBADO && (float) $this->monto <= 0;
+    }
+
+    /** Partes del mismo comprobante aplicadas a otras obligaciones (excedente repartido). */
+    public function partes()
+    {
+        return $this->hasMany(Pago::class, 'pago_origen_id');
     }
 
     /*

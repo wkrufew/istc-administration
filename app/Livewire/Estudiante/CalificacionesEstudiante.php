@@ -31,7 +31,8 @@ class CalificacionesEstudiante extends Component
         $this->periodos = Periodo::orderBy('id', 'desc')->get();
 
         // Período activo para la carrera del estudiante
-        $ultimaMatricula  = Auth::user()->matriculas()->with('carrera')->latest()->first();
+        // La misma matrícula "actual" que la app: no la de validación ni una retirada o cancelada
+        $ultimaMatricula  = Matricula::actualDelEstudiante((int) Auth::id(), ['carrera']);
         $periodoDeCarrera = $ultimaMatricula?->carrera?->periodoActual();
         $this->periodo_id = $periodoDeCarrera?->id ?? $this->periodos->first()?->id;
 
@@ -60,10 +61,8 @@ class CalificacionesEstudiante extends Component
         $userId = Auth::id();
 
         // 1) Buscar la matrícula del estudiante en ese periodo
-        $this->matricula = Matricula::where('user_id', $userId)
-            ->where('periodo_id', $this->periodo_id)
-            ->latest('id')
-            ->first();
+        //    (con matrícula regular y de validación en el mismo período, la regular, como la app)
+        $this->matricula = Matricula::delEstudianteEnPeriodo((int) $userId, (int) $this->periodo_id);
 
         if (!$this->matricula) {
             return;
@@ -88,7 +87,8 @@ class CalificacionesEstudiante extends Component
         // 3) Formatear filas para la tabla
         $this->filas = $detalles->map(function ($detalle) {
 
-            $cal = $detalle->calificacion; // puede ser null
+            // Solo lo publicado por el docente: un borrador se ve "Pendiente" (igual que en la app)
+            $cal = $detalle->calificacion?->es_borrador ? null : $detalle->calificacion;
 
             $notaFinal = $cal?->nota_final;
             $estado = $cal?->estado_final ?? 'Pendiente';
@@ -117,7 +117,7 @@ class CalificacionesEstudiante extends Component
                 'nota_suspenso' => $cal?->nota_suspenso,
 
                 'estado_final' => $estado,
-                'es_borrador' => $cal?->es_borrador ?? false,
+                'es_borrador' => false,
 
                 'docente' => $cal?->docente?->name ?? '---',
                 'fecha_calificada' => $cal?->updated_at?->format('d/m/Y H:i') ?? null,

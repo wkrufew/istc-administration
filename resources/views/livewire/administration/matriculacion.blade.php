@@ -778,7 +778,8 @@
                                             </summary>
                                             <div class="px-4 pb-4 space-y-2">
                                                 <p class="text-xs text-slate-500 dark:text-slate-400">
-                                                    Solo es posible si aún no tiene pagos registrados. Las obligaciones quedan invalidadas
+                                                    Solo es posible si aún no tiene pagos registrados (lo cubierto con su pago adelantado
+                                                    no cuenta: vuelve a su saldo a favor). Las obligaciones quedan invalidadas
                                                     (no se borran) y luego puedes volver a generar el saldo.
                                                 </p>
                                                 <textarea wire:model="motivoReversionSaldo" rows="2" placeholder="Motivo de la reversión (p. ej. período equivocado)"
@@ -1025,26 +1026,10 @@
                                                         {{ $infoConvenio ? $infoConvenio['nombre'] . ' · ' . number_format($infoConvenio['porcentaje'], 0) . '% (arancel)' : 'Sin convenio' }}
                                                     </dd>
                                                 </div>
-                                                @if ($admision['aplicable'])
-                                                    <div class="flex justify-between sm:block">
-                                                        <dt class="text-slate-500 dark:text-slate-400">Pago verificado en admisión</dt>
-                                                        <dd class="font-semibold text-slate-700 dark:text-white/80">
-                                                            ${{ number_format($admision['monto'], 2) }}
-                                                            <span class="font-normal text-slate-500 dark:text-slate-400">· {{ $admision['metodo'] ?? 'Transferencia' }} · {{ $admision['fecha'] }}</span>
-                                                        </dd>
-                                                    </div>
-                                                @endif
                                             </dl>
 
-                                            @if ($admision['aplicable'] && $admision['faltante'] <= 0)
-                                                <p class="text-xs rounded-lg px-3 py-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300">
-                                                    Al guardar, el pago de admisión cubre la matrícula: quedará <strong>pagada y habilitada</strong>.
-                                                </p>
-                                            @elseif ($admision['aplicable'])
-                                                <p class="text-xs rounded-lg px-3 py-2 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300">
-                                                    Al guardar se aplicarán <strong>${{ number_format($admision['aplicado'], 2) }}</strong> del pago de admisión.
-                                                    Faltarán <strong>${{ number_format($admision['faltante'], 2) }}</strong>: la matrícula se habilitará cuando se complete el pago.
-                                                </p>
+                                            @if ($admision['aplicable'])
+                                                {{-- El reparto del pago se muestra en la tarjeta "Dinero ya pagado" --}}
                                             @elseif ($admision['sin_monto'])
                                                 <p class="text-xs rounded-lg px-3 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                                                     Su pago se verificó sin registrar monto ni método, así que no se aplicará automáticamente.
@@ -1061,12 +1046,116 @@
                                                     No tiene un pago de matrícula verificado en admisión: se cobra normalmente.
                                                 </p>
                                             @endif
+                                        </div>
+                                    @endif
 
-                                            @if ($admision['excedente'] > 0)
-                                                <p class="text-[0.7rem] text-amber-700 dark:text-amber-400">
-                                                    El pago de admisión supera la matrícula en ${{ number_format($admision['excedente'], 2) }}; ese excedente se abonará a las primeras cuotas de colegiatura.
-                                                </p>
+                                    {{-- Dinero ya pagado: pago de admisión o saldo a favor, y cómo se aplicará al guardar --}}
+                                    @php $plan = $this->planSaldo; @endphp
+                                    @if ($plan)
+                                        @php $usd = fn($v) => '$' . number_format($v, 2); @endphp
+                                        <div class="rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-900/10 p-4 space-y-3">
+                                            <div class="flex items-start justify-between gap-3 flex-wrap">
+                                                <div>
+                                                    <h5 class="text-[0.65rem] font-semibold tracking-[0.15em] uppercase text-emerald-700 dark:text-emerald-300">
+                                                        {{ $plan['origen'] === 'admision' ? 'Pago de admisión' : 'Saldo a favor (pago adelantado)' }}
+                                                    </h5>
+                                                    <p class="text-[0.7rem] text-slate-500 dark:text-slate-400 mt-0.5">
+                                                        {{ $plan['metodo'] ?? 'Transferencia' }}{{ $plan['fecha'] ? ' · pagado el ' . $plan['fecha'] : '' }}
+                                                        @if ($plan['origen'] === 'admision' && $plan['saldo_previo'] > 0)
+                                                            · más {{ $usd($plan['saldo_previo']) }} de saldo a favor
+                                                        @endif
+                                                    </p>
+                                                </div>
+                                                <p class="text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-300">{{ $usd($plan['disponible']) }}</p>
+                                            </div>
+
+                                            <p class="text-xs text-slate-600 dark:text-slate-300">Al guardar se aplicará así:</p>
+                                            <ul class="space-y-1.5 text-xs">
+                                                <li class="flex justify-between gap-3">
+                                                    <span class="text-slate-600 dark:text-slate-300">
+                                                        Matrícula de este semestre
+                                                        <span class="text-slate-400">({{ $usd($plan['matricula_semestre']) }})</span>
+                                                    </span>
+                                                    <span class="font-semibold tabular-nums {{ $plan['faltante'] > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-300' }}">
+                                                        {{ $usd($plan['aplicado']) }} · {{ $plan['faltante'] > 0 ? 'faltan ' . $usd($plan['faltante']) : 'pagada' }}
+                                                    </span>
+                                                </li>
+                                                @foreach (['arrastre' => 'Arrastres', 'reintegro' => 'Reintegro'] as $clave => $etiqueta)
+                                                    @if ($plan[$clave . '_valor'] > 0)
+                                                        <li class="flex justify-between gap-3">
+                                                            <span class="text-slate-600 dark:text-slate-300">
+                                                                {{ $etiqueta }} <span class="text-slate-400">({{ $usd($plan[$clave . '_valor']) }})</span>
+                                                            </span>
+                                                            <span class="font-semibold tabular-nums {{ $plan[$clave] < $plan[$clave . '_valor'] ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-300' }}">
+                                                                {{ $usd($plan[$clave]) }} · {{ $plan[$clave] < $plan[$clave . '_valor'] ? 'faltan ' . $usd($plan[$clave . '_valor'] - $plan[$clave]) : 'pagado' }}
+                                                            </span>
+                                                        </li>
+                                                    @endif
+                                                @endforeach
+                                                @if ($plan['inscripcion'] > 0)
+                                                    <li class="flex justify-between gap-3">
+                                                        <span class="text-slate-600 dark:text-slate-300">
+                                                            Inscripción <span class="text-slate-400">({{ $usd($plan['inscripcion_valor']) }})</span>
+                                                        </span>
+                                                        <span class="font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                                                            {{ $usd($plan['inscripcion']) }} · {{ $plan['inscripcion'] < $plan['inscripcion_valor'] ? 'faltan ' . $usd($plan['inscripcion_valor'] - $plan['inscripcion']) : 'pagada' }}
+                                                        </span>
+                                                    </li>
+                                                @endif
+                                                @if ($plan['reserva'] > 0)
+                                                    <li class="flex justify-between gap-3">
+                                                        <span class="text-slate-600 dark:text-slate-300">Matrícula de los próximos semestres (pago adelantado)</span>
+                                                        <span class="font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">{{ $usd($plan['reserva']) }}</span>
+                                                    </li>
+                                                @endif
+                                                @foreach ($plan['cuotas'] as $n => $cuota)
+                                                    <li class="flex justify-between gap-3">
+                                                        <span class="text-slate-600 dark:text-slate-300">
+                                                            Abono a la cuota {{ $n }} de colegiatura
+                                                            <span class="text-slate-400">({{ $usd($cuota['valor']) }})</span>
+                                                        </span>
+                                                        <span class="font-semibold tabular-nums text-sky-700 dark:text-sky-300">
+                                                            {{ $usd($cuota['abono']) }} · {{ $cuota['pendiente'] > 0 ? 'quedan ' . $usd($cuota['pendiente']) : 'pagada' }}
+                                                        </span>
+                                                    </li>
+                                                @endforeach
+                                                @if ($plan['sobrante'] > 0)
+                                                    <li class="flex justify-between gap-3">
+                                                        <span class="text-slate-600 dark:text-slate-300">Queda como saldo a favor para la próxima matrícula</span>
+                                                        <span class="font-semibold tabular-nums text-slate-700 dark:text-white/80">{{ $usd($plan['sobrante']) }}</span>
+                                                    </li>
+                                                @endif
+                                            </ul>
+
+                                            <div class="rounded-lg bg-white/70 dark:bg-slate-800/60 border border-emerald-100 dark:border-white/[0.06] px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                                                <span class="text-slate-600 dark:text-slate-300">
+                                                    Matrícula total de la carrera: <strong class="tabular-nums">{{ $usd($plan['matricula_total']) }}</strong>
+                                                    @if ($semestresExonerados > 0)
+                                                        <span class="text-slate-400">· exoneró {{ $semestresExonerados }} {{ $semestresExonerados === 1 ? 'semestre' : 'semestres' }}, cursa {{ $plan['semestres'] }}</span>
+                                                    @endif
+                                                </span>
+                                                <span class="font-semibold {{ $plan['matricula_cubierta'] >= $plan['matricula_total'] ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-700 dark:text-white/80' }}">
+                                                    @if ($plan['matriculas_cubiertas'] !== null)
+                                                        {{ $plan['matriculas_cubiertas'] }} de {{ $plan['semestres'] }} {{ $plan['semestres'] === 1 ? 'matrícula pagada' : 'matrículas pagadas' }}
+                                                    @else
+                                                        {{ $usd($plan['matricula_cubierta']) }} cubiertos
+                                                    @endif
+                                                </span>
+                                            </div>
+
+                                            @if ($plan['faltante_habilitar'] <= 0)
+                                                <p class="text-[0.7rem] text-emerald-700 dark:text-emerald-400">La matrícula quedará <strong>pagada y habilitada</strong> al guardar.</p>
+                                            @else
+                                                <p class="text-[0.7rem] text-amber-700 dark:text-amber-400">La matrícula se habilitará cuando se complete el pago que falta.</p>
                                             @endif
+                                        </div>
+                                    @endif
+
+                                    @if ($this->sinArancelConvalidacion)
+                                        <div class="rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-900/15 px-4 py-3 text-xs text-amber-800 dark:text-amber-300">
+                                            <strong>Esta carrera no tiene Arancel Convalidación.</strong>
+                                            La colegiatura de validación de conocimientos se está calculando con el costo regular de la carrera.
+                                            Si no es lo correcto, regístralo en Carreras antes de guardar esta matrícula.
                                         </div>
                                     @endif
 
@@ -1291,6 +1380,17 @@
                                                         ${{ number_format($totalPagar + $valorInscripcion, 2) }}
                                                     </span>
                                                 </div>
+                                                @php $cubiertoAhora = ($plan['aplicado'] ?? 0) + ($plan['arrastre'] ?? 0) + ($plan['reintegro'] ?? 0) + ($plan['inscripcion'] ?? 0); @endphp
+                                                @if ($cubiertoAhora > 0)
+                                                    <div class="flex justify-between items-center px-3 text-xs">
+                                                        <span class="text-emerald-600 dark:text-emerald-400">Cubierto con pago ya realizado</span>
+                                                        <span class="font-medium text-emerald-600 dark:text-emerald-400">−${{ number_format($cubiertoAhora, 2) }}</span>
+                                                    </div>
+                                                    <div class="flex justify-between items-center px-3 text-xs">
+                                                        <span class="font-semibold text-slate-700 dark:text-white/70">Por cobrar ahora</span>
+                                                        <span class="font-bold text-slate-800 dark:text-white/90">${{ number_format(max(0, $totalPagar + $valorInscripcion - $cubiertoAhora), 2) }}</span>
+                                                    </div>
+                                                @endif
                                             </div>
 
                                             <div class="h-px bg-slate-200 dark:bg-white/[0.05]"></div>
@@ -1306,7 +1406,7 @@
                                                 {{-- Arancel base --}}
                                                 <div class="flex justify-between items-center">
                                                     <span class="text-xs text-slate-500 dark:text-slate-400">
-                                                        Arancel base{{ $tipo === 'Validacion' ? ' (Convalidación)' : '' }}
+                                                        Arancel base{{ $esConvalidacion && ! $this->sinArancelConvalidacion ? ' (Convalidación)' : '' }}
                                                     </span>
                                                     <span class="text-xs font-medium text-slate-700 dark:text-white/70">
                                                         ${{ number_format($montoArancelBruto, 2) }}

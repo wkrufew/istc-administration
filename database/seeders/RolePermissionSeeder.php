@@ -142,6 +142,9 @@ class RolePermissionSeeder extends Seeder
             'ver_horarios',                 // HorariosController (estudiantil)
             'ver_obligaciones_financieras', // EstudiantilPagosController
             'ver_acta_calificaciones',      // ActaCalificacionesController (estudiantil)
+
+            // ── Notificaciones push de la app ────────────────────────────────
+            'enviar_notificaciones_push',   // pantalla Notificaciones: enviar, programar, novedades, historial y switches
         ];
 
         foreach ($permissions as $permission) {
@@ -207,6 +210,9 @@ class RolePermissionSeeder extends Seeder
             'Portal Estudiantil' => [
                 'ver_calificaciones', 'matricularse', 'ver_horarios',
                 'ver_obligaciones_financieras', 'ver_acta_calificaciones',
+            ],
+            'Notificaciones' => [
+                'enviar_notificaciones_push',
             ],
         ];
 

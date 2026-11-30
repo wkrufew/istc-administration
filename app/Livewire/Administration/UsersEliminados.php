@@ -54,13 +54,14 @@ class UsersEliminados extends Component
                 Storage::disk('public')->delete($user->profile_photo_path);
             }
 
+            // Documentos personales: en el disco privado (o en el público si aún no se trasladaron)
             if ($user->certificado_discapacidad_path) {
-                Storage::disk('public')->delete($user->certificado_discapacidad_path);
+                \App\Support\ArchivoPrivado::borrar($user->certificado_discapacidad_path);
             }
 
             $aspirante = $user->aspirante()->withTrashed()->first();
             if ($aspirante) {
-                Storage::disk('public')->deleteDirectory("aspirantes/{$aspirante->id}");
+                \App\Support\ArchivoPrivado::borrarCarpeta("aspirantes/{$aspirante->id}");
             }
 
             $nombre = $user->name;

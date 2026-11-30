@@ -55,6 +55,11 @@ class CredencialesService
                 : 'El reenvío de credenciales solo aplica a usuarios administrativos, docentes o estudiantes con matrícula habilitada.';
         }
 
+        // Restablecer la contraseña de un Administrador o Super Admin: solo ellos mismos
+        if ($motivo = \App\Support\PerfilUsuario::motivoNoPuedeModificar($user, 'restablecer la contraseña de')) {
+            return $motivo;
+        }
+
         return self::motivoComun($user);
     }
 

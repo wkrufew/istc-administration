@@ -7,7 +7,9 @@ use App\Models\Convalidacion;
 use App\Models\ConvenioAplicado;
 use App\Models\Matricula;
 use App\Models\ObligacionesFinanciera;
+use App\Models\Pago;
 use App\Services\CalculoMatriculaService;
+use App\Services\SaldoAFavorService;
 use App\Services\MoodleService;
 use App\Services\SettingService;
 use Carbon\Carbon;
@@ -115,6 +117,17 @@ class MatriculaConfirmada extends Mailable
         $pagoEnAdmision  = $obligMatricula && $aspirante?->pagoAplicado
             && (int) $aspirante->pagoAplicado->obligacion_id === (int) $obligMatricula->id;
 
+        // Cuotas con lo abonado y lo pendiente (el pago de admisión o un saldo pueden haber abonado)
+        $cuotasDetalle = $obligColegiaturas->values()->map(fn($c, $i) => [
+            'n'         => $i + 1,
+            'fecha'     => $c->fecha_vencimiento ? Carbon::parse($c->fecha_vencimiento)->format('d/m/Y') : '—',
+            'valor'     => (float) $c->monto_final,
+            'abonado'   => round(min((float) $c->monto_final, (float) $c->total_pagado), 2),
+            'pendiente' => max(0, round((float) $c->saldo, 2)),
+        ]);
+
+        $resumenSaldo = $this->resumenSaldoAFavor($obligMatricula, $obligColegiaturas, $carrera, $semestresACursar);
+
         $arrastresDetalle = $this->matricula->detalles
             ->where('tipo', 'Arrastre')
             ->filter(fn($d) => (float) ($d->costo_materia ?? 0) > 0)
@@ -186,8 +199,78 @@ class MatriculaConfirmada extends Mailable
                 'estadoMatricula'     => $estadoInmediato,
                 'pagadoMatricula'     => $pagadoInmediato,
                 'saldoMatricula'      => $saldoInmediato,
-                'pagoEnAdmision'      => $pagoEnAdmision,
+                'pagoEnAdmision'      => $pagoEnAdmision || ($resumenSaldo['matricula'] ?? 0) > 0,
+                'inscripcionPagada'   => $obligInscripcion && (float) $obligInscripcion->saldo <= 0,
+                'credencialesNuevas'  => self::credencialesNuevas($this->matricula),
+                'cuotasDetalle'       => $cuotasDetalle,
+                'hayAbonosCuotas'     => $cuotasDetalle->sum('abonado') > 0,
+                'resumenSaldo'        => $resumenSaldo,
             ],
         );
+    }
+
+    /**
+     * En la primera matrícula, ¿se le anuncian credenciales (contraseña = cédula)? Sí a los
+     * estudiantes (vienen de admisión o se crearon con la cédula como contraseña). No al personal
+     * del instituto que se matricula con su cuenta de siempre (administrativos y docentes): su
+     * contraseña no cambia. Lo usan el correo y el WhatsApp de bienvenida.
+     */
+    public static function credencialesNuevas(Matricula $matricula): bool
+    {
+        $u = $matricula->estudiante;
+        if (! $u) return false;
+
+        return ! ($u->checkPermissionTo('acceso_administrativo') || $u->checkPermissionTo('acceso_docencia'));
+    }
+
+    /**
+     * Cómo se usó en esta matrícula el dinero que el estudiante ya había pagado (pago de admisión
+     * o saldo a favor) y lo que le queda adelantado. null si esta matrícula no usó ninguno.
+     */
+    private function resumenSaldoAFavor(?ObligacionesFinanciera $obligMatricula, $obligColegiaturas, $carrera, int $semestresACursar): ?array
+    {
+        $pagos = Pago::whereIn('obligacion_id', $this->matricula->obligacionesFinancieras->pluck('id'))
+            ->whereNotNull('saldo_a_favor_id')
+            ->where('estado', Pago::ESTADO_APROBADO)
+            ->with('saldoAFavor')
+            ->get();
+        if ($pagos->isEmpty()) return null;
+
+        $numeroCuota = $obligColegiaturas->values()->pluck('id')->flip()->map(fn($i) => $i + 1);
+        $cuotas = $pagos->filter(fn($p) => $numeroCuota->has($p->obligacion_id))
+            ->groupBy(fn($p) => $numeroCuota[$p->obligacion_id])
+            ->map(fn($grupo) => round((float) $grupo->sum('monto'), 2))
+            ->sortKeys()
+            ->all();
+
+        $origen = $pagos->pluck('saldoAFavor')->filter()
+            ->first(fn($s) => (int) $s->matricula_origen_id === (int) $this->matricula->id);
+        $saldo  = $origen ?? $pagos->pluck('saldoAFavor')->filter()->first();
+
+        $userId    = $this->matricula->user_id;
+        $queda     = SaldoAFavorService::disponibleTotal($userId);
+        $obligInsc = $this->matricula->obligacionesFinancieras->firstWhere('tipo', 'INSCRIPCION');
+        $reservado = min($queda, CalculoMatriculaService::matriculaPorGenerar($userId, $carrera));
+        $total     = CalculoMatriculaService::matriculaTotalCarrera($carrera);
+        $cubierta  = min($total, round(CalculoMatriculaService::matriculaPagada($userId, $carrera->id) + $reservado, 2));
+        $valor     = (float) ($obligMatricula?->monto_original ?? 0);
+
+        return [
+            'es_origen'          => (bool) $origen,
+            'origen'             => $saldo?->origenLabel() ?? 'Saldo a favor',
+            'pago_total'         => $origen ? (float) $origen->monto : null,
+            'fecha'              => $saldo?->fecha_pago?->format('d/m/Y'),
+            'matricula'          => round((float) $pagos->where('obligacion_id', $obligMatricula?->id)->sum('monto'), 2),
+            'arrastre'           => round((float) $pagos->whereIn('obligacion_id', $this->matricula->obligacionesFinancieras->where('tipo', 'ARRASTRE')->pluck('id'))->sum('monto'), 2),
+            'reintegro'          => round((float) $pagos->whereIn('obligacion_id', $this->matricula->obligacionesFinancieras->where('tipo', 'REINTEGRO')->pluck('id'))->sum('monto'), 2),
+            'inscripcion'        => $obligInsc ? round((float) $pagos->where('obligacion_id', $obligInsc->id)->sum('monto'), 2) : 0,
+            'cuotas'             => $cuotas,
+            'reservado'          => $reservado,
+            'otro'               => max(0, round($queda - $reservado, 2)),
+            'matricula_total'    => $total,
+            'matricula_cubierta' => $cubierta,
+            'semestres'          => $semestresACursar,
+            'matriculas_cubiertas' => $valor > 0 ? min($semestresACursar, (int) floor(($cubierta + 0.05) / $valor)) : null,
+        ];
     }
 }

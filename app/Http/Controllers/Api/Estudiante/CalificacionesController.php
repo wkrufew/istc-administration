@@ -14,10 +14,15 @@ class CalificacionesController extends Controller
     {
         $user = $request->user();
 
-        $ultimaMatricula  = $user->matriculas()->with('carrera')->latest()->first();
+        // La matrícula actual: no la de validación ni una retirada o cancelada
+        $ultimaMatricula  = Matricula::actualDelEstudiante($user->id, ['carrera']);
         $periodoDeCarrera = $ultimaMatricula?->carrera?->periodoActual();
 
-        $periodos = Periodo::orderBy('id', 'desc')->get()->map(fn($p) => [
+        // Solo los períodos del estudiante (donde se matriculó) y el actual de su carrera
+        $periodos = Periodo::where(fn($q) => $q
+                ->whereHas('matriculas', fn($m) => $m->where('user_id', $user->id))
+                ->when($periodoDeCarrera, fn($q) => $q->orWhere('id', $periodoDeCarrera->id)))
+            ->orderBy('id', 'desc')->get()->map(fn($p) => [
             'id'          => $p->id,
             'descripcion' => $p->description,
             'es_actual'   => $p->id === $periodoDeCarrera?->id,
@@ -36,10 +41,8 @@ class CalificacionesController extends Controller
     {
         $userId = $request->user()->id;
 
-        $matricula = Matricula::where('user_id', $userId)
-            ->where('periodo_id', $periodoId)
-            ->latest('id')
-            ->first();
+        // Con matrícula regular y de validación en el mismo período, se muestran las notas regulares
+        $matricula = Matricula::delEstudianteEnPeriodo($userId, $periodoId);
 
         if (! $matricula) {
             return response()->json([
@@ -59,7 +62,8 @@ class CalificacionesController extends Controller
             ->get();
 
         $filas = $detalles->map(function ($d) {
-            $cal = $d->calificacion;
+            // El estudiante solo ve las notas que el docente publicó: un borrador se ve "Pendiente"
+            $cal = $d->calificacion?->es_borrador ? null : $d->calificacion;
             return [
                 'detalle_id'       => $d->id,
                 'materia'          => $d->materia?->name ?? '---',
@@ -79,7 +83,9 @@ class CalificacionesController extends Controller
                 'nota_final'       => $cal?->nota_final,
                 'nota_suspenso'    => $cal?->nota_suspenso,
                 'estado_final'     => $cal?->estado_final ?? 'Pendiente',
-                'es_borrador'      => (bool) ($cal?->es_borrador ?? false),
+                // Siempre false: los borradores ya no se envían (se deja el campo para la app publicada)
+                'es_borrador'      => false,
+                'publicada'        => $cal !== null,
                 'docente'          => $cal?->docente?->name ?? '---',
             ];
         })->values();
@@ -98,6 +104,8 @@ class CalificacionesController extends Controller
                     'reprobadas'       => $filas->where('estado_final', 'Reprobado')->count(),
                     'promedio_general' => $notasValidas->count() > 0 ? round($notasValidas->avg(), 2) : 0,
                 ],
+                // Nombres de los 5 insumos y pesos de cada parte según la fórmula del período
+                'formula'    => \App\Support\FormulaCalificacion::paraApi((bool) Periodo::whereKey($periodoId)->value('nuevo_calculo')),
             ],
         ]);
     }

@@ -37,7 +37,13 @@ class EnviarNotificacionPago implements ShouldQueue
             return;
         }
 
-        $matricula  = $pago->obligacion?->matricula;
+        // Una multa o un certificado no tienen matrícula: se usa la última del estudiante (el
+        // comprobante pudo cubrir también sus cuotas)
+        $matricula  = $pago->obligacion?->matricula
+            ?? Matricula::with(['estudiante', 'carrera', 'periodo'])
+                ->where('user_id', $pago->obligacion?->user_id)
+                ->latest('id')
+                ->first();
         $estudiante = $matricula?->estudiante;
 
         if (! $estudiante) {
@@ -97,7 +103,8 @@ class EnviarNotificacionPago implements ShouldQueue
                 nombreInstituto:   $nombreInstituto,
                 tipoPago:          $tipoPago,
                 numeroComprobante: $pago->numero_comprobante,
-                monto:             '$' . number_format((float) $pago->monto, 2),
+                // El total recibido, aunque el comprobante se haya repartido entre varias obligaciones
+                monto:             '$' . number_format(max((float) $pago->monto, \App\Services\RepartoPagoService::detalleComprobante($pago)['total']), 2),
                 metodoPago:        $pago->metodo_pago,
                 fechaPago:         Carbon::parse($pago->fecha_pago)->format('d/m/Y H:i'),
                 codigoMatricula:   $matricula->code,

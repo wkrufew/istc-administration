@@ -9,6 +9,7 @@ use App\Models\Matricula;
 use App\Models\MateriasArrastrada;
 use App\Models\ObligacionesFinanciera;
 use App\Models\Pago;
+use App\Models\SaldoAFavor;
 use App\Models\User;
 use App\Support\FichaPersona;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -129,6 +130,22 @@ class FichaPdfService
 
         array_push($bloques, ...self::bloquesPersona($u, self::GRUPOS_PERSONA));
         $bloques[] = self::documentosExpediente($u, 'estudiante');
+
+        // Actas de validación de conocimientos: solo si el estudiante es de validación
+        $validaciones = \App\Models\Convalidacion::with(['carrera:id,name', 'documentos.subidoPor:id,name'])
+            ->where('user_id', $u->id)->orderBy('id')->get();
+        if ($validaciones->isNotEmpty()) {
+            $filas = [];
+            foreach ($validaciones as $v) {
+                foreach (ActaValidacionService::actas($v) as $acta) {
+                    $doc = $acta['documento'];
+                    $filas[] = [$v->carrera?->name, $acta['nombre'], $doc ? 'Subida' : 'Pendiente',
+                        $doc?->updated_at?->format('d/m/Y'), $doc?->subidoPor?->name];
+                }
+            }
+            $bloques[] = self::tabla('Actas de validación de conocimientos', ['Carrera', 'Acta', 'Estado', 'Subida el', 'Subida por'],
+                $filas, 'Sin actas.', 'general', [3]);
+        }
 
         if ($financiero) {
             array_push($bloques, ...self::financieroEstudiante($u, $matriculas, $aspirante));
@@ -408,6 +425,9 @@ class FichaPdfService
             ['Saldo pendiente', self::dinero(EstadoAcademicoService::saldoPendiente($u->id))],
             ['Vencido', $vencidas->isNotEmpty() ? self::dinero($vencidas->sum($saldoDe)) . ' en ' . $vencidas->count() . ' obligación(es)' : 'Nada vencido'],
             ['Pagos en revisión', EstadoAcademicoService::pagosEnRevision($u->id) ? 'Sí, hay comprobantes por revisar' : 'No'],
+            ['Saldo a favor', ($favor = SaldoAFavorService::disponibleTotal($u->id)) > 0
+                ? self::dinero($favor) . ' pagados por adelantado (se aplican en su próxima matrícula)'
+                : 'No tiene'],
             ['Beca activa', $beca ? $beca->tipoBeca?->nombre . ' · ' . rtrim(rtrim(number_format((float) $beca->porcentaje_aplicado, 2, '.', ''), '0'), '.') . '%' : 'Ninguna'],
             ['Convenio activo', $convenio ? $convenio->tipoConvenio?->nombre . ' · ' . $convenio->porcentajeTexto() : 'Ninguno'],
         ], 'financiero');
@@ -434,6 +454,42 @@ class FichaPdfService
                 self::dinero($saldoDe($o)),
                 $saldoDe($o) > 0 && $o->fecha_vencimiento?->lt(today()) ? 'Vencido' : $o->estado,
             ])->all(), 'No tiene obligaciones registradas.', 'financiero');
+
+        // Cuadre de carrera: lo que corresponde a la carrera vs lo generado y pagado
+        $filasCuadre = [];
+        foreach (CuadreCarreraService::deEstudiante($u->id) as $cq) {
+            foreach (['matricula' => 'Matrícula', 'colegiatura' => 'Colegiatura'] as $clave => $concepto) {
+                $d = $cq[$clave];
+                $generado = self::dinero($d['generado'])
+                    . (($d['reservado'] ?? 0) > 0 ? ' + ' . self::dinero($d['reservado']) . ' adelantado' : '')
+                    . (($d['descuentos'] ?? 0) > 0 ? ' (− ' . self::dinero($d['descuentos']) . ' becas/convenios)' : '');
+                $filasCuadre[] = [$cq['carrera'], $concepto, self::dinero($d['esperado']), $generado,
+                    self::dinero($d['pagado']), self::dinero($d['pendiente']), CuadreCarreraService::ESTADOS[$d['estado']]];
+            }
+        }
+        if ($filasCuadre) {
+            $bloques[] = self::tabla('Cuadre de carrera', ['Carrera', 'Concepto', 'Corresponde', 'Generado', 'Pagado', 'Pendiente', 'Estado'],
+                $filasCuadre, 'Sin matrículas.', 'financiero', [2, 4, 5]);
+        }
+
+        // Saldo a favor: de dónde salió, cuánto se usó y cuánto queda (solo si alguna vez tuvo)
+        $saldos = SaldoAFavor::where('user_id', $u->id)->with('matriculaOrigen:id,code')->orderBy('id')->get();
+        if ($saldos->isNotEmpty()) {
+            $bloques[] = self::tabla('Saldo a favor (pago adelantado)', ['Origen', 'Pagado el', 'Monto', 'Usado', 'Disponible', 'Estado'],
+                $saldos->map(fn(SaldoAFavor $s) => [
+                    $s->origenLabel() . ($s->matriculaOrigen ? ' · ' . $s->matriculaOrigen->code : ''),
+                    $s->fecha_pago?->format('d/m/Y'),
+                    self::dinero((float) $s->monto),
+                    self::dinero($s->aplicado()),
+                    self::dinero($s->disponible()),
+                    match ($s->estado) {
+                        SaldoAFavor::ESTADO_VIGENTE => 'Vigente',
+                        SaldoAFavor::ESTADO_AGOTADO => 'Usado por completo',
+                        SaldoAFavor::ESTADO_ANULADO => 'Anulado: ' . self::dinero((float) $s->monto_anulado) . ' · ' . $s->motivo_anulacion,
+                        default                     => $s->estado,
+                    },
+                ])->all(), 'Sin saldo a favor.', 'financiero', [1, 2, 3, 4]);
+        }
 
         if ($aspirante) {
             $bloques[] = self::pagoAdmision($aspirante, false);

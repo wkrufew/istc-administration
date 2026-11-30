@@ -643,6 +643,9 @@ class CalificacionEstudiante extends Component
                 'docente_id'           => Auth::id(),
             ];
 
+            // Si ya estaba publicada, esto es una corrección: no se vuelve a notificar
+            $eraPublicada = $this->calificacion_actual && ! $this->calificacion_actual->es_borrador;
+
             if ($this->calificacion_actual) {
                 $calificacion_anterior = $this->calificacion_actual->toArray();
                 $this->calificacion_actual->update($datos_calificacion);
@@ -665,6 +668,11 @@ class CalificacionEstudiante extends Component
             }
 
             DB::commit();
+
+            // Notificación push al estudiante: "Ya puedes ver tu nota de…" (una sola vez)
+            if (! $eraPublicada) {
+                \App\Services\Push\PushAutomatico::notaPublicada($calificacion_guardada);
+            }
 
             $nombre = $this->estudiante_seleccionado['estudiante']->name ?? '';
 

@@ -6,6 +6,9 @@ use App\Models\Calificacion;
 use App\Models\Carrera;
 use App\Models\Convalidacion;
 use App\Models\ConvalidacionDetalle;
+use App\Models\ConvalidacionDocumento;
+use App\Services\ActaValidacionService;
+use App\Traits\WithAuthorization;
 use App\Models\DetalleMatricula;
 use App\Models\Materia;
 use App\Models\Matricula;
@@ -22,7 +25,7 @@ use Livewire\Attributes\Layout;
 
 class ConvalidacionConocimiento extends Component
 {
-    use WithFileUploads;
+    use WithFileUploads, WithAuthorization;
 
     public int $paso       = 1;
     public int $totalPasos = 3;
@@ -32,14 +35,49 @@ class ConvalidacionConocimiento extends Component
     // Paso 1
     public ?int  $carreraId    = null;
     public string $observaciones = '';
-    public $documento           = null;
+    /** Actas opcionales al registrar la validación: tipo => PDF (ver ConvalidacionDocumento::TIPOS) */
+    public array $actasNuevas   = [];
 
     // Paso 2
     public array $seleccionadas = [];
 
+    /** Actas que se suben o reemplazan desde el historial: [convalidacion_id][tipo] => PDF */
+    public array $archivosActa  = [];
+
     public function mount(int $userId): void
     {
-        $this->userId = $userId;
+        // La ruta ya exige el permiso; se repite por si el componente se usa en otro lugar
+        abort_unless(auth()->user()?->can('gestionar_matriculas'), 403);
+        $this->userId    = $userId;
+        $this->carreraId = $this->carreraDeAdmision();
+    }
+
+    /**
+     * Carrera fijada por admisión (misma regla que Matriculacion::carreraDeAdmision): un aspirante
+     * que aún no se matricula valida en la carrera de su postulación. Si se validara en otra,
+     * Matriculación (que también usa la de admisión) no encontraría la validación y lo cobraría
+     * como regular. Para cambiarla se edita antes en Aspirantes. null = se elige libremente.
+     */
+    public function carreraDeAdmision(): ?int
+    {
+        $aspirante = \App\Models\Aspirante::where('user_id', $this->userId)->first(['id', 'user_id', 'estado', 'carrera_id']);
+        if (! $aspirante || $aspirante->estado === 'matriculado' || ! $aspirante->carrera_id) return null;
+
+        $yaTieneMatricula = Matricula::where('user_id', $this->userId)->where('tipo', '!=', Matricula::TIPO_VALIDACION)->exists();
+
+        return $yaTieneMatricula ? null : (int) $aspirante->carrera_id;
+    }
+
+    /** Verifica en el servidor que no se haya cambiado la carrera fijada por admisión. */
+    private function carreraRespetaAdmision(): bool
+    {
+        $fijada = $this->carreraDeAdmision();
+        if ($fijada && (int) $this->carreraId !== $fijada) {
+            $this->carreraId = $fijada;
+            $this->addError('carreraId', 'La carrera es la elegida en admisión. Para cambiarla, edítala primero en Aspirantes.');
+            return false;
+        }
+        return true;
     }
 
     // ── Computed ──────────────────────────────────────────────────────────────
@@ -50,10 +88,26 @@ class ConvalidacionConocimiento extends Component
         return User::select('id', 'name', 'email', 'cedula', 'phone')->find($this->userId);
     }
 
+    /** Carrera fijada por admisión (con su estado), para la vista. */
+    #[Computed]
+    public function carreraFijada(): ?Carrera
+    {
+        $id = $this->carreraDeAdmision();
+        return $id ? Carrera::find($id, ['id', 'name', 'code', 'is_active']) : null;
+    }
+
     #[Computed]
     public function carreras()
     {
-        return Carrera::where('is_active', true)->orderBy('name')->get(['id', 'name', 'code']);
+        $carreras = Carrera::where('is_active', true)->orderBy('name')->get(['id', 'name', 'code']);
+
+        // La de admisión aparece aunque esté desactivada (la vista avisa para revisarla)
+        $fijada = $this->carreraFijada;
+        if ($fijada && ! $carreras->contains('id', $fijada->id)) {
+            $carreras->prepend($fijada);
+        }
+
+        return $carreras;
     }
 
     #[Computed]
@@ -77,6 +131,7 @@ class ConvalidacionConocimiento extends Component
             'carrera:id,name',
             'periodo:id,code',
             'registradoPor:id,name',
+            'documentos.subidoPor:id,name',
             'detalles' => fn($q) => $q->with([
                 'materia' => fn($mq) => $mq->with('semestre:id,name,order'),
             ])->orderBy('estado'),
@@ -100,6 +155,9 @@ class ConvalidacionConocimiento extends Component
 
     public function updatedCarreraId(): void
     {
+        // El selector está bloqueado; si aun así llega otro valor, vuelve a la de admisión
+        $this->carreraRespetaAdmision();
+
         $this->seleccionadas = [];
         unset($this->semestres, $this->materiasAprobadas);
     }
@@ -166,9 +224,11 @@ class ConvalidacionConocimiento extends Component
     {
         if ($this->paso === 1) {
             $this->validate(
-                ['carreraId' => 'required|exists:carreras,id'],
-                ['carreraId.required' => 'Debes seleccionar una carrera.']
+                ['carreraId' => 'required|exists:carreras,id', 'actasNuevas.*' => 'nullable|file|mimes:pdf|max:' . ConvalidacionDocumento::MAX_KB],
+                ['carreraId.required' => 'Debes seleccionar una carrera.', 'actasNuevas.*.mimes' => 'Cada acta debe ser un PDF.',
+                 'actasNuevas.*.max' => 'Cada acta puede pesar máximo 5 MB.']
             );
+            if (! $this->carreraRespetaAdmision()) return;
         }
 
         if ($this->paso === 2) {
@@ -201,7 +261,16 @@ class ConvalidacionConocimiento extends Component
 
     public function confirmar(): void
     {
+        if ($this->sinPermiso('gestionar_matriculas')) return;
         if (empty($this->seleccionadas)) return;
+
+        // Red de seguridad: la carrera de admisión también se verifica al confirmar
+        if (! $this->carreraRespetaAdmision()) {
+            $this->seleccionadas = [];
+            $this->paso = 1;
+            unset($this->semestres, $this->materiasAprobadas);
+            return;
+        }
 
         // Guard: ninguna materia debe tener ya una calificación aprobada
         $materiasIds = array_map('intval', array_keys($this->seleccionadas));
@@ -232,18 +301,12 @@ class ConvalidacionConocimiento extends Component
         DB::beginTransaction();
         try {
 
-            $documentoPath = null;
-            if ($this->documento) {
-                $documentoPath = $this->documento->store('convalidaciones', 'public');
-            }
-
-            // 1 — Convalidacion
+            // 1 — Convalidacion (las actas se suben al final, cuando ya quedó guardada)
             $convalidacion = Convalidacion::create([
                 'user_id'        => $this->userId,
                 'carrera_id'     => $this->carreraId,
                 'periodo_id'     => $periodo->id,
                 'registrado_por' => Auth::id(),
-                'documento_path' => $documentoPath,
                 'observaciones'  => $this->observaciones ?: null,
                 'estado'         => 'Confirmada',
             ]);
@@ -308,12 +371,26 @@ class ConvalidacionConocimiento extends Component
 
             DB::commit();
 
+            // Actas elegidas en el paso 1. Si alguna falla, la validación ya está guardada: se avisa
+            // y se puede subir después desde el historial.
+            $actasFallidas = [];
+            foreach ($this->actasNuevas as $tipo => $archivo) {
+                if (! $archivo) continue;
+                try {
+                    ActaValidacionService::subir($convalidacion, (string) $tipo, $archivo);
+                } catch (\Throwable $e) {
+                    $actasFallidas[] = ConvalidacionDocumento::TIPOS[$tipo] ?? $tipo;
+                    Log::warning('Acta de validación no subida', ['convalidacion_id' => $convalidacion->id, 'tipo' => $tipo, 'error' => $e->getMessage()]);
+                }
+            }
+
             unset($this->semestres, $this->historial, $this->materiasAprobadas);
 
             $this->dispatch('swal', [
-                'icon'             => 'success',
+                'icon'             => $actasFallidas ? 'warning' : 'success',
                 'title'            => '¡Validación registrada!',
-                'text'             => 'Las calificaciones y la matrícula de validación han sido generadas. Procede a matricular al estudiante en el módulo de Matriculación para generar las obligaciones financieras.',
+                'text'             => 'Las calificaciones y la matrícula de validación han sido generadas. Procede a matricular al estudiante en el módulo de Matriculación para generar las obligaciones financieras.'
+                    . ($actasFallidas ? ' No se pudo subir: ' . implode(', ', $actasFallidas) . '. Súbelas desde el detalle de la validación.' : ''),
                 'timer'            => 6000,
                 'timerProgressBar' => true,
             ]);
@@ -336,11 +413,67 @@ class ConvalidacionConocimiento extends Component
     private function finalizarWizard(): void
     {
         $this->paso          = 1;
-        $this->carreraId     = null;
+        $this->carreraId     = $this->carreraDeAdmision();
         $this->seleccionadas = [];
         $this->observaciones = '';
-        $this->documento     = null;
+        $this->actasNuevas   = [];
         unset($this->semestres, $this->historial, $this->materiasAprobadas);
+    }
+
+    // ── Actas de la validación (desde el historial) ───────────────────────────
+
+    /** Al elegir un PDF en el historial se sube (o reemplaza) en el momento. Clave: "{convalidacion}.{tipo}". */
+    public function updatedArchivosActa($archivo, string $clave): void
+    {
+        [$convalidacionId, $tipo] = array_pad(explode('.', $clave, 2), 2, null);
+        $limpiar = function () use ($convalidacionId, $tipo) {
+            unset($this->archivosActa[$convalidacionId][$tipo]);
+        };
+
+        if ($this->sinPermiso('gestionar_matriculas')) { $limpiar(); return; }
+
+        $this->validate(
+            ["archivosActa.{$convalidacionId}.{$tipo}" => 'required|file|mimes:pdf|max:' . ConvalidacionDocumento::MAX_KB],
+            ["archivosActa.{$convalidacionId}.{$tipo}.mimes" => 'El acta debe ser un PDF.',
+             "archivosActa.{$convalidacionId}.{$tipo}.max"   => 'El acta puede pesar máximo 5 MB.']
+        );
+
+        $convalidacion = $this->convalidacionDelEstudiante((int) $convalidacionId);
+        if (! $convalidacion) { $limpiar(); return; }
+
+        try {
+            $reemplazo = $convalidacion->documentos()->where('tipo', $tipo)->exists();
+            ActaValidacionService::subir($convalidacion, (string) $tipo, $archivo);
+            $this->dispatch('swal', ['icon' => 'success', 'title' => $reemplazo ? 'Acta reemplazada' : 'Acta subida', 'timer' => 2000]);
+        } catch (\DomainException $e) {
+            $this->addError("archivosActa.{$convalidacionId}.{$tipo}", $e->getMessage());
+        }
+
+        $limpiar();
+        unset($this->historial);
+    }
+
+    public function eliminarActa(int $convalidacionId, string $tipo): void
+    {
+        if ($this->sinPermiso('gestionar_matriculas')) return;
+
+        $convalidacion = $this->convalidacionDelEstudiante($convalidacionId);
+        if (! $convalidacion) return;
+
+        try {
+            ActaValidacionService::eliminar($convalidacion, $tipo);
+            $this->dispatch('swal', ['icon' => 'success', 'title' => 'Acta eliminada', 'timer' => 2000]);
+        } catch (\DomainException $e) {
+            $this->dispatch('swal', ['icon' => 'info', 'title' => $e->getMessage()]);
+        }
+
+        unset($this->historial);
+    }
+
+    /** Solo validaciones de este estudiante: no se confía en el id que llega del navegador. */
+    private function convalidacionDelEstudiante(int $id): ?Convalidacion
+    {
+        return Convalidacion::where('user_id', $this->userId)->find($id);
     }
 
     #[Layout('layouts.admin')]

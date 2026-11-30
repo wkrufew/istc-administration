@@ -71,4 +71,21 @@ class AsignacionDocente extends Model
     {
         return $this->hasMany(Horario::class, 'asignacion_docente_id');
     }
+
+    /**
+     * Ids de las asignaciones (materia + paralelo) en las que el estudiante está matriculado en el
+     * período: de ahí salen los avisos que le corresponden. Una sola consulta.
+     */
+    public static function idsDelEstudiante(int $userId, int $periodoId): \Illuminate\Support\Collection
+    {
+        return static::where('periodo_id', $periodoId)
+            ->whereExists(fn($q) => $q->select(\Illuminate\Support\Facades\DB::raw(1))
+                ->from('detalle_matriculas')
+                ->join('matriculas', 'matriculas.id', '=', 'detalle_matriculas.matricula_id')
+                ->whereColumn('detalle_matriculas.materia_id', 'asignacion_docentes.materia_id')
+                ->whereColumn('detalle_matriculas.paralelo_id', 'asignacion_docentes.paralelo_id')
+                ->where('matriculas.user_id', $userId)
+                ->where('matriculas.periodo_id', $periodoId))
+            ->pluck('id');
+    }
 }

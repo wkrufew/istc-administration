@@ -42,12 +42,18 @@ class DocenteAdministration extends Component
         ));
     }
 
+    /** Cambia en cada clic del interruptor de estado: así se vuelve a dibujar con el estado real
+     *  aunque el cambio se rechace (sin permiso, cuenta protegida). */
+    public int $versionEstado = 0;
+
     public function toggleStatus(int $userId)
     {
+        $this->versionEstado++;
+
         if ($this->sinPermiso('gestionar_docentes')) return;
 
         $user = PerfilUsuario::docentes()->findOrFail($userId);
-        if ($user->is_active && ($motivo = PerfilUsuario::motivoNoPuedeModificar($user, 'desactivar'))) {
+        if ($motivo = PerfilUsuario::motivoNoPuedeCambiarEstado($user)) {
             $this->dispatch('alert', ['message' => $motivo, 'type' => 'error', 'title' => 'No permitido']);
             return;
         }

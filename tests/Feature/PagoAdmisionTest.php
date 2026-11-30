@@ -50,7 +50,10 @@ function aspiranteConPago(array $datos = []): Aspirante
     return $aspirante->fresh();
 }
 
-beforeEach(fn() => Storage::fake('public'));
+beforeEach(function () {
+    Storage::fake('public');
+    Storage::fake('local'); // fase 4: los comprobantes van al disco privado
+});
 
 // ── La regla de "confirmado" ─────────────────────────────────────────────────
 
@@ -124,7 +127,7 @@ test('sin comprobante: se sube y verifica de una vez', function () {
 
     $aspirante->refresh();
     expect($aspirante->pagoConfirmado())->toBeTrue();
-    Storage::disk('public')->assertExists($aspirante->pago_comprobante_path);
+    Storage::disk('local')->assertExists($aspirante->pago_comprobante_path); // disco privado (fase 4)
 });
 
 test('fecha del pago: flexible hacia atrás, nunca futura ni un error evidente; monto mayor a cero', function () {
@@ -219,7 +222,7 @@ test('si el guardado falla, el comprobante subido no queda suelto en el disco', 
     expect(fn() => PagoAdmisionService::registrar($aspirante, 70, 'Efectivo', '2026-09-01',
         UploadedFile::fake()->create('recibo.pdf', 100, 'application/pdf')))->toThrow(\RuntimeException::class);
 
-    expect(Storage::disk('public')->allFiles("aspirantes/{$aspirante->id}"))->toBe([])
+    expect(Storage::disk('local')->allFiles("aspirantes/{$aspirante->id}"))->toBe([])
         ->and($aspirante->fresh()->pago_comprobante_path)->toBeNull()
         ->and($aspirante->fresh()->pagoConfirmado())->toBeFalse();
 });

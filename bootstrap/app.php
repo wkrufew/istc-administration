@@ -18,6 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'role_or_permission' => \Spatie\Permission\Middleware\RoleOrPermissionMiddleware::class,
             'permisos' => \App\Http\Middleware\CheckPermission::class,
             'active'   => \App\Http\Middleware\EnsureUserIsActive::class,
+            'estudiante' => \App\Http\Middleware\EnsureEsEstudiante::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
@@ -77,6 +78,18 @@ return Application::configure(basePath: dirname(__DIR__))
             return redirect($safeRedirect())->with('swal', $swalDenied());
         });
 
+        // ── 1b. Enlace firmado de un archivo privado vencido o alterado ───
+        //    Se abre en otra pestaña o desde la app: un mensaje claro, sin redirigir
+        $exceptions->render(function (
+            \Illuminate\Routing\Exceptions\InvalidSignatureException $e,
+            \Illuminate\Http\Request $request
+        ) {
+            $mensaje = 'El enlace del documento venció o no es válido. Vuelve a abrirlo desde el sistema.';
+            return $request->expectsJson()
+                ? response()->json(['success' => false, 'message' => $mensaje], 403)
+                : response($mensaje, 403)->header('Content-Type', 'text/plain; charset=UTF-8');
+        });
+
         // ── 2. abort_unless(…, 403) y abort(403) ─────────────────────────
         $exceptions->render(function (
             \Symfony\Component\HttpKernel\Exception\HttpException $e,
@@ -100,6 +113,30 @@ return Application::configure(basePath: dirname(__DIR__))
                 return response()->json(['success' => false, 'message' => $e->getMessage() ?: 'Sin permisos.'], 403);
             }
             return redirect($safeRedirect())->with('swal', $swalDenied($e->getMessage()));
+        });
+
+        // ── API: "no encontrado" sin revelar nombres internos ─────────────
+        // Laravel responde "No query results for model [App\Models\…]"; la app recibe un
+        // mensaje genérico (tampoco se distingue si el registro existe pero es de otra persona).
+        $exceptions->render(function (
+            \Symfony\Component\HttpKernel\Exception\NotFoundHttpException $e,
+            \Illuminate\Http\Request $request
+        ) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+            return response()->json(['success' => false, 'message' => 'No se encontró lo que buscas.'], 404);
+        });
+
+        // ── API: sesión de la app vencida o cerrada (la app muestra este mensaje) ──
+        $exceptions->render(function (
+            \Illuminate\Auth\AuthenticationException $e,
+            \Illuminate\Http\Request $request
+        ) {
+            if (! $request->is('api/*')) {
+                return null;
+            }
+            return response()->json(['success' => false, 'message' => 'Tu sesión expiró. Inicia sesión nuevamente.'], 401);
         });
 
         // ── 4. Sesión expirada (CSRF token inválido) ──────────────────────

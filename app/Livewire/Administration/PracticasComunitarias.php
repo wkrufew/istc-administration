@@ -335,38 +335,23 @@ class PracticasComunitarias extends Component
             ];
 
             // Subir documentos si se seleccionaron nuevos
-            $estudiante = User::find($this->estudianteId);
-            $cedula     = $estudiante->cedula ?? $this->estudianteId;
-            $fecha      = now()->format('Ymd');
 
             if ($this->cartaAceptacion) {
-                if ($this->cartaAceptacionPath) Storage::disk('public')->delete($this->cartaAceptacionPath);
-                $ext = $this->cartaAceptacion->getClientOriginalExtension();
-                $datos['carta_aceptacion_path'] = $this->cartaAceptacion->storeAs(
-                    'comunitarias/cartas',
-                    "CARTA_{$cedula}_{$fecha}.{$ext}",
-                    'public'
-                );
+                // Primero el nuevo; si se rechaza, el anterior sigue en su lugar
+                $datos['carta_aceptacion_path'] = \App\Support\ArchivoSeguro::guardar($this->cartaAceptacion, 'comunitarias/cartas', \App\Support\ArchivoPrivado::DISCO, 'carta', 'cartaAceptacion');
+                if ($this->cartaAceptacionPath) \App\Support\ArchivoPrivado::borrar($this->cartaAceptacionPath);
             }
 
             if ($this->informeFinal) {
-                if ($this->informeFinalPath) Storage::disk('public')->delete($this->informeFinalPath);
-                $ext = $this->informeFinal->getClientOriginalExtension();
-                $datos['informe_final_path'] = $this->informeFinal->storeAs(
-                    'comunitarias/informes',
-                    "INFORME_{$cedula}_{$fecha}.{$ext}",
-                    'public'
-                );
+                // Primero el nuevo; si se rechaza, el anterior sigue en su lugar
+                $datos['informe_final_path'] = \App\Support\ArchivoSeguro::guardar($this->informeFinal, 'comunitarias/informes', \App\Support\ArchivoPrivado::DISCO, 'informe', 'informeFinal');
+                if ($this->informeFinalPath) \App\Support\ArchivoPrivado::borrar($this->informeFinalPath);
             }
 
             if ($this->certificado) {
-                if ($this->certificadoPath) Storage::disk('public')->delete($this->certificadoPath);
-                $ext = $this->certificado->getClientOriginalExtension();
-                $datos['certificado_empresa_path'] = $this->certificado->storeAs(
-                    'comunitarias/certificados',
-                    "CERTIFICADO_{$cedula}_{$fecha}.{$ext}",
-                    'public'
-                );
+                // Primero el nuevo; si se rechaza, el anterior sigue en su lugar
+                $datos['certificado_empresa_path'] = \App\Support\ArchivoSeguro::guardar($this->certificado, 'comunitarias/certificados', \App\Support\ArchivoPrivado::DISCO, 'certificado', 'certificado');
+                if ($this->certificadoPath) \App\Support\ArchivoPrivado::borrar($this->certificadoPath);
             }
 
             if ($this->modoEdicion) {
@@ -412,11 +397,11 @@ class PracticasComunitarias extends Component
 
             // Eliminar archivos del storage
             if ($comunitaria->carta_aceptacion_path)
-                Storage::disk('public')->delete($comunitaria->carta_aceptacion_path);
+                \App\Support\ArchivoPrivado::borrar($comunitaria->carta_aceptacion_path);
             if ($comunitaria->informe_final_path)
-                Storage::disk('public')->delete($comunitaria->informe_final_path);
+                \App\Support\ArchivoPrivado::borrar($comunitaria->informe_final_path);
             if ($comunitaria->certificado_empresa_path)
-                Storage::disk('public')->delete($comunitaria->certificado_empresa_path);
+                \App\Support\ArchivoPrivado::borrar($comunitaria->certificado_empresa_path);
 
             $comunitaria->delete();
             $this->dispatch('swal', ['toast' => true, 'icon' => 'success', 'title' => 'Práctica eliminada correctamente.']);

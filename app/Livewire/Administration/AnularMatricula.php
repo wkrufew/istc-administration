@@ -14,8 +14,10 @@ use App\Models\MateriasArrastrada;
 use App\Models\ObligacionesFinanciera;
 use App\Models\Pago;
 use App\Models\Retiro;
+use App\Models\SaldoAFavor;
 use App\Models\User;
 use App\Services\BeneficiosService;
+use App\Services\SaldoAFavorService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -180,9 +182,13 @@ class AnularMatricula extends Component
                 $snapshot = $this->buildSnapshot($matricula);
 
                 // 1b. Lo que esta matrícula consumió vuelve a quedar pendiente de aplicar/cobrar:
-                //     el pago verificado en admisión y el reintegro de un retiro anterior
+                //     el pago verificado en admisión y el reintegro de un retiro anterior. El aspirante
+                //     se reconoce por su pago aplicado o por el saldo a favor que nació aquí (que se
+                //     borra más abajo), aunque ese saldo no haya llegado a generar ningún pago
                 $pagosIds = $matricula->obligacionesFinancieras->flatMap(fn($o) => $o->pagos->pluck('id'));
-                Aspirante::whereIn('pago_aplicado_id', $pagosIds)->get()->each(function ($aspirante) use ($matricula) {
+                $aspirantesDeSaldo = SaldoAFavor::where('matricula_origen_id', $matricula->id)->whereNotNull('aspirante_id')->pluck('aspirante_id');
+                Aspirante::where(fn($q) => $q->whereIn('pago_aplicado_id', $pagosIds)->orWhereIn('id', $aspirantesDeSaldo))
+                    ->get()->each(function ($aspirante) use ($matricula) {
                     $sigueMatriculado = Matricula::where('user_id', $matricula->user_id)
                         ->where('id', '!=', $matricula->id)
                         ->where('tipo', '!=', Matricula::TIPO_VALIDACION)
@@ -196,15 +202,26 @@ class AnularMatricula extends Component
                 $matricula->obligacionesFinancieras->where('tipo', 'REINTEGRO')->pluck('retiro_id')->filter()->unique()
                     ->each(fn($retiroId) => Retiro::find($retiroId)?->update(['recargo_cobrado' => false]));
 
-                // 2. Archivos físicos + pagos
-                foreach ($matricula->obligacionesFinancieras as $obligacion) {
-                    foreach ($obligacion->pagos as $pago) {
-                        if ($pago->comprobante_path) {
-                            Storage::disk('public')->delete($pago->comprobante_path);
-                        }
-                        $pago->delete();
+                // 2. Archivos físicos + pagos. Lo que esta matrícula tomó de un saldo a favor vuelve
+                //    a ese saldo (al borrar el pago); el saldo que nació en ella se borra, porque el
+                //    pago de admisión vuelve a quedar por aplicar y lo creará de nuevo.
+                $todosLosPagos    = $matricula->obligacionesFinancieras->flatMap->pagos;
+                $saldosUsados     = $todosLosPagos->pluck('saldo_a_favor_id')->filter()->unique();
+                $saldosDeEsta     = SaldoAFavor::where('matricula_origen_id', $matricula->id)->get();
+                $archivosEnUso    = $this->archivosQueSiguenEnUso($todosLosPagos, $saldosDeEsta);
+
+                foreach ($todosLosPagos as $pago) {
+                    if ($pago->comprobante_path && ! in_array($pago->comprobante_path, $archivosEnUso, true)) {
+                        \App\Support\ArchivoPrivado::borrar($pago->comprobante_path);
                     }
+                    $pago->delete();
                 }
+
+                foreach ($saldosDeEsta as $saldo) {
+                    $saldo->delete();
+                }
+                SaldoAFavor::whereIn('id', $saldosUsados)->whereNotIn('id', $saldosDeEsta->pluck('id'))->get()
+                    ->each->recalcularEstado();
 
                 // 3. Obligaciones financieras
                 $matricula->obligacionesFinancieras()->delete();
@@ -253,6 +270,7 @@ class AnularMatricula extends Component
                 // 4. Convalidación (si existe)
                 $convalidacion = Convalidacion::where('matricula_id', $matriculaId)->first();
                 if ($convalidacion) {
+                    \App\Services\ActaValidacionService::eliminarTodas($convalidacion); // sus actas y archivos
                     $convalidacion->detalles()->delete();
                     $convalidacion->delete();
                 }
@@ -326,8 +344,32 @@ class AnularMatricula extends Component
      * notas convalidadas: no se anula si ya se cursaron semestres regulares después de ella o si
      * su saldo tiene pagos (aprobados o en revisión).
      */
+    /**
+     * Comprobantes que no se deben borrar del disco aunque se borren estos pagos: el del pago
+     * de admisión (vuelve a quedar por aplicar), el de un saldo a favor que sigue existiendo y
+     * el que usen otros pagos que no son de esta matrícula.
+     */
+    private function archivosQueSiguenEnUso($pagos, $saldosQueSeBorran): array
+    {
+        $rutas = $pagos->pluck('comprobante_path')->filter()->unique()->values();
+        if ($rutas->isEmpty()) return [];
+
+        return collect()
+            ->merge(Aspirante::whereIn('pago_comprobante_path', $rutas)->pluck('pago_comprobante_path'))
+            ->merge(SaldoAFavor::whereIn('comprobante_path', $rutas)->whereNotIn('id', $saldosQueSeBorran->pluck('id'))->pluck('comprobante_path'))
+            ->merge(Pago::whereIn('comprobante_path', $rutas)->whereNotIn('id', $pagos->pluck('id'))->pluck('comprobante_path'))
+            ->unique()
+            ->values()
+            ->all();
+    }
+
     private function motivoBloqueo(Matricula $matricula): ?string
     {
+        // El pago adelantado que nació aquí ya cubrió otra matrícula: esa se anula primero
+        if ($motivo = SaldoAFavorService::bloqueoAnulacion($matricula)) {
+            return $motivo;
+        }
+
         if ($matricula->tipo === Matricula::TIPO_VALIDACION) {
             $posteriores = Matricula::where('user_id', $matricula->user_id)
                 ->where('tipo', '!=', Matricula::TIPO_VALIDACION)
@@ -337,8 +379,10 @@ class AnularMatricula extends Component
                 return 'El estudiante ya tiene matrículas regulares posteriores a esta validación de conocimientos; anularla borraría las notas convalidadas en las que se basan.';
             }
 
+            // Lo cubierto con saldo a favor no bloquea: al anular vuelve a ese saldo
             $conPagos = Pago::whereHas('obligacion', fn($q) => $q->where('matricula_id', $matricula->id))
                 ->whereIn('estado', [Pago::ESTADO_APROBADO, Pago::ESTADO_PENDIENTE, Pago::ESTADO_PROCESANDO])
+                ->whereNull('saldo_a_favor_id')
                 ->exists();
             return $conPagos
                 ? 'El saldo de esta validación de conocimientos ya tiene pagos registrados (aprobados o en revisión).'
@@ -388,7 +432,11 @@ class AnularMatricula extends Component
                     'monto'       => (float) $p->monto,
                     'metodo'      => $p->metodo_pago,
                     'archivo'     => $p->comprobante_path,
+                    'saldo_a_favor_id' => $p->saldo_a_favor_id,
                 ]))
+                ->toArray(),
+            'saldos_a_favor' => SaldoAFavor::where('matricula_origen_id', $matricula->id)->get()
+                ->map(fn ($s) => ['id' => $s->id, 'origen' => $s->origen, 'monto' => (float) $s->monto, 'estado' => $s->estado])
                 ->toArray(),
         ];
     }

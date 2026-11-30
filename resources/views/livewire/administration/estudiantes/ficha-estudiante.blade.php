@@ -208,7 +208,8 @@
                                     @elseif ($tipo === 'textarea')
                                         <textarea wire:model="f.{{ $campo }}" rows="2" class="{{ $input }}"></textarea>
                                     @else
-                                        <input type="{{ $tipo }}" wire:model="f.{{ $campo }}" class="{{ $input }}" @if ($tipo === 'number') min="0" @endif>
+                                        <input type="{{ $tipo }}" wire:model="f.{{ $campo }}" class="{{ $input }}" @if ($tipo === 'number') min="0" @endif
+                                               @disabled(in_array($campo, ['email', 'cedula'], true) && $cuentaProtegida) @if (in_array($campo, ['email', 'cedula'], true) && $cuentaProtegida) title="{{ $cuentaProtegida }}" @endif>
                                     @endif
                                     @error("f.{$campo}") <p class="text-red-500 text-xs mt-1">{{ $message }}</p> @enderror
                                 @endif
@@ -224,19 +225,23 @@
                         <h3 class="text-sm font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Acceso</h3>
                     </div>
                     <div class="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        @if ($cuentaProtegida)
+                            <p class="sm:col-span-2 text-xs rounded-lg px-3 py-2 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300">{{ $cuentaProtegida }}</p>
+                        @endif
                         <div>
                             <label class="{{ $label }}">Nueva contraseña <span class="font-normal text-slate-400">(opcional)</span></label>
-                            <input type="password" wire:model="password" autocomplete="new-password" placeholder="Déjala vacía para no cambiarla" class="{{ $input }}">
+                            <input type="password" wire:model="password" autocomplete="new-password" placeholder="Déjala vacía para no cambiarla" class="{{ $input }}" @disabled($cuentaProtegida)>
                             @error('password') <p class="text-red-500 text-xs mt-1">{{ $message }}</p> @enderror
                         </div>
                         <div>
                             <label class="{{ $label }}">Confirmar contraseña</label>
-                            <input type="password" wire:model="password_confirmation" autocomplete="new-password" class="{{ $input }}">
+                            <input type="password" wire:model="password_confirmation" autocomplete="new-password" class="{{ $input }}" @disabled($cuentaProtegida)>
                         </div>
                         <label class="inline-flex items-center gap-2 cursor-pointer sm:col-span-2">
-                            <input type="checkbox" wire:model="is_active" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+                            <input type="checkbox" wire:model="is_active" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" @disabled($cuentaProtegida)>
                             <span class="text-sm text-slate-700 dark:text-slate-200">Cuenta activa</span>
                         </label>
+                        @error('is_active') <p class="sm:col-span-2 text-red-500 text-xs">{{ $message }}</p> @enderror
                     </div>
                 </div>
             @endif
@@ -289,6 +294,45 @@
     {{-- ══ DOCUMENTOS ════════════════════════════════════════════════════════ --}}
     @if ($tab === 'documentos')
         @livewire('expediente.panel-documentos', ['user' => $user, 'perfil' => 'estudiante'], key('panel-docs-' . $user->id))
+
+        {{-- Actas de validación de conocimientos (solo estudiantes de validación; se gestionan en Validación) --}}
+        @if ($validaciones->isNotEmpty())
+            <div class="mt-5 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+                <div class="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-700 px-6 py-3 flex flex-wrap items-center justify-between gap-2">
+                    <h3 class="text-sm font-semibold text-slate-700 dark:text-slate-200">Actas de validación de conocimientos</h3>
+                    @can('gestionar_matriculas')
+                        <a href="{{ route('administracion.administrativa.convalidacion.conocimiento', $user->id) }}"
+                           class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline">Gestionar en Validación de conocimientos</a>
+                    @endcan
+                </div>
+                <div class="divide-y divide-slate-100 dark:divide-slate-700">
+                    @foreach ($validaciones as $validacion)
+                        <div class="px-6 py-4">
+                            @if ($validaciones->count() > 1)
+                                <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide mb-2">{{ $validacion->carrera?->name }}</p>
+                            @endif
+                            <div class="space-y-2">
+                                @foreach (\App\Services\ActaValidacionService::actas($validacion) as $acta)
+                                    @php $doc = $acta['documento']; @endphp
+                                    <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
+                                        <span class="text-slate-700 dark:text-slate-200">{{ $acta['nombre'] }}</span>
+                                        @if ($doc)
+                                            <span class="flex items-center gap-3 text-xs">
+                                                <span class="text-slate-400">{{ $doc->updated_at->format('d/m/Y') }}{{ $doc->subidoPor ? ' · ' . $doc->subidoPor->name : '' }}</span>
+                                                <a href="{{ route('administracion.administrativa.convalidaciones.acta', $doc) }}" target="_blank"
+                                                   class="font-medium text-blue-600 dark:text-blue-400 hover:underline">Ver</a>
+                                            </span>
+                                        @else
+                                            <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300">Pendiente</span>
+                                        @endif
+                                    </div>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+        @endif
     @endif
 
     {{-- ══ HISTORIAL ═════════════════════════════════════════════════════════ --}}
@@ -299,20 +343,22 @@
             </div>
             @forelse ($historial as $h)
                 @php
-                    $cambios = collect(($h->valores_despues ?? []))->except(['user_id', 'documento']);
+                    $cambios = collect(($h->valores_despues ?? []))->except(['user_id', 'documento', 'estudiante_id']);
                     $esDoc = $h->auditable_type === \App\Models\ExpedienteDocumento::class;
+                    $esActa = $h->auditable_type === \App\Models\Convalidacion::class;
                 @endphp
                 <div class="px-6 py-3 border-b border-slate-100 dark:border-slate-700 last:border-0 text-sm">
                     <p class="text-xs text-slate-400">
                         {{ $h->created_at?->format('d/m/Y H:i') }} · {{ $h->usuario?->name ?? 'Sistema' }}
                         @if ($esDoc) · <span class="font-semibold text-slate-500 dark:text-slate-300">{{ $h->valores_despues['documento'] ?? 'Documento' }}</span> @endif
-                        @if ($h->evento === 'deleted') · <span class="text-red-500 font-semibold">eliminado definitivamente</span> @endif
+                        @if ($esActa) · <span class="font-semibold text-slate-500 dark:text-slate-300">Acta de validación de conocimientos</span> @endif
+                        @if ($h->evento === 'deleted') · <span class="text-red-500 font-semibold">{{ $esActa ? 'eliminada' : 'eliminado definitivamente' }}</span> @endif
                     </p>
                     <ul class="mt-1 space-y-0.5">
                         @foreach ($cambios as $campo => $nuevo)
                             @php $anterior = $h->valores_antes[$campo] ?? null; @endphp
                             <li class="text-slate-700 dark:text-slate-200">
-                                <span class="text-slate-500 dark:text-slate-400">{{ F::ETIQUETAS[$campo] ?? ucfirst(str_replace('_', ' ', $campo)) }}:</span>
+                                <span class="text-slate-500 dark:text-slate-400">{{ F::ETIQUETAS[$campo] ?? (['accion' => 'Acción'][$campo] ?? ucfirst(str_replace('_', ' ', $campo))) }}:</span>
                                 @if ($anterior !== null && $anterior !== '') <span class="line-through text-slate-400">{{ \Illuminate\Support\Str::limit((string) $anterior, 60) }}</span> → @endif
                                 {{ \Illuminate\Support\Str::limit((string) ($nuevo ?? '—'), 80) }}
                             </li>

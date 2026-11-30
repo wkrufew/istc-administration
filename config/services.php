@@ -18,6 +18,12 @@ return [
         'token' => env('POSTMARK_TOKEN'),
     ],
 
+    // Sitio informativo: Ohana lee cada 30 minutos sus noticias y cursos marcados para la app
+    'sitio_informativo' => [
+        'url'     => env('SITIO_INFORMATIVO_URL', 'https://istcumanda.edu.ec'),
+        'timeout' => (int) env('SITIO_INFORMATIVO_TIMEOUT', 15),
+    ],
+
     'resend' => [
         'key' => env('RESEND_KEY'),
     ],

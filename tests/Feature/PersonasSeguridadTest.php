@@ -272,15 +272,19 @@ test('la ficha del docente guarda sus datos y no permite desactivarse a uno mism
 // Listados
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('Administrador y Super Admin no aparecen como estudiantes ni docentes', function () {
-    personaCon('Administrador');
+test('Super Admin no aparece como estudiante ni docente; el Administrador es docente (tiene el permiso) y estudiante solo si se matricula', function () {
+    $admin = personaCon('Administrador');
     personaCon('Super Admin');
     $est = personaCon('Estudiante');
     $doc = personaCon('Docente');
     $rector = personaCon('Rector');
 
+    $docentesEsperados = collect([$doc->id, $rector->id])
+        ->when($admin->hasPermissionTo('acceso_docencia'), fn($c) => $c->push($admin->id))
+        ->sort()->values()->all();
+
     expect(PerfilUsuario::estudiantes()->pluck('id')->all())->toBe([$est->id])
-        ->and(PerfilUsuario::docentes()->pluck('id')->sort()->values()->all())->toBe(collect([$doc->id, $rector->id])->sort()->values()->all());
+        ->and(PerfilUsuario::docentes()->pluck('id')->sort()->values()->all())->toBe($docentesEsperados);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

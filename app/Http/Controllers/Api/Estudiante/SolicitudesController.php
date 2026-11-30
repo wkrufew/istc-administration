@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api\Estudiante;
 use App\Http\Controllers\Controller;
 use App\Models\Solicitud;
 use App\Models\TipoSolicitud;
+use App\Support\ArchivoSeguro;
+use App\Support\Dinero;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class SolicitudesController extends Controller
 {
@@ -19,7 +21,7 @@ class SolicitudesController extends Controller
                 'id'                 => $t->id,
                 'nombre'             => $t->nombre,
                 'descripcion'        => $t->descripcion,
-                'precio'             => $t->precio,
+                'precio'             => Dinero::api($t->precio),
                 'requiere_documento' => (bool) $t->requiere_documento,
             ]);
 
@@ -43,9 +45,11 @@ class SolicitudesController extends Controller
                 'tipo'             => $s->tipoSolicitud?->nombre,
                 'descripcion'      => $s->descripcion,
                 'estado'           => $s->estado,
-                'precio_aplicado'  => $s->precio_aplicado,
+                'precio_aplicado'  => Dinero::api($s->precio_aplicado),
                 'tiene_obligacion' => $s->obligacion !== null,
                 'created_at'       => $s->created_at->format('d/m/Y'),
+                // Documento que adjuntó: enlace firmado que vence en 1 hora (null si no adjuntó)
+                'documento_url'    => \App\Support\ArchivoPrivado::url($s->documento_path),
             ]),
             'meta' => [
                 'current_page' => $solicitudes->currentPage(),
@@ -57,10 +61,11 @@ class SolicitudesController extends Controller
 
     public function store(Request $request)
     {
-        $tipo = TipoSolicitud::find($request->tipo_solicitud_id);
+        // Solo tipos activos: uno desactivado por secretaría ya no se puede solicitar
+        $tipo = TipoSolicitud::where('is_active', true)->find((int) $request->tipo_solicitud_id);
 
         $rules = [
-            'tipo_solicitud_id' => 'required|exists:tipos_solicitudes,id',
+            'tipo_solicitud_id' => ['required', 'integer', Rule::exists('tipos_solicitudes', 'id')->where('is_active', true)],
             'descripcion'       => 'required|string|min:10|max:1000',
         ];
 
@@ -70,6 +75,7 @@ class SolicitudesController extends Controller
 
         $request->validate($rules, [
             'tipo_solicitud_id.required' => 'Seleccione el tipo de solicitud.',
+            'tipo_solicitud_id.exists'   => 'Este tipo de solicitud no está disponible.',
             'descripcion.required'       => 'Describa el motivo de su solicitud.',
             'descripcion.min'            => 'La descripción debe tener al menos 10 caracteres.',
             'documento.required'         => 'Este tipo de solicitud requiere adjuntar un documento.',
@@ -81,14 +87,7 @@ class SolicitudesController extends Controller
 
         $documentoPath = null;
         if ($tipo?->requiere_documento && $request->hasFile('documento')) {
-            $slug     = Str::slug($user->name);
-            $ext      = $request->file('documento')->getClientOriginalExtension();
-            $filename = "{$slug}-solicitud-" . time() . ".{$ext}";
-            $documentoPath = $request->file('documento')->storeAs(
-                'solicitudes-documentos/' . $user->id,
-                $filename,
-                'public'
-            );
+            $documentoPath = ArchivoSeguro::guardar($request->file('documento'), 'solicitudes-documentos/' . $user->id, \App\Support\ArchivoPrivado::DISCO, 'solicitud', 'documento');
         }
 
         $solicitud = Solicitud::create([
@@ -97,7 +96,7 @@ class SolicitudesController extends Controller
             'descripcion'       => trim($request->descripcion),
             'documento_path'    => $documentoPath,
             'estado'            => 'pendiente',
-            'precio_aplicado'   => $tipo->precio,
+            'precio_aplicado'   => Dinero::api($tipo->precio),
         ]);
 
         return response()->json([

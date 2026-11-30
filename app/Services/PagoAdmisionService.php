@@ -25,7 +25,7 @@ class PagoAdmisionService
     /** Por qué no se puede registrar/corregir el pago de este aspirante ahora (null = sí se puede). */
     public static function motivoNoEditable(Aspirante $aspirante): ?string
     {
-        if ($aspirante->pago_aplicado_id) {
+        if ($aspirante->pagoYaAplicado()) {
             return 'Este pago ya se aplicó a una matrícula. Para corregirlo, anula ese pago en Pagos y regístralo de nuevo.';
         }
         if (! $aspirante->pagoEditable()) {
@@ -102,7 +102,7 @@ class PagoAdmisionService
                 ];
                 // El archivo se guarda al final de las validaciones; si algo falla después, se borra (catch de abajo)
                 if ($comprobante) {
-                    $archivoNuevo = $comprobante->store("aspirantes/{$aspirante->id}/pago", 'public');
+                    $archivoNuevo = $comprobante->store("aspirantes/{$aspirante->id}/pago", \App\Support\ArchivoPrivado::DISCO);
                     $datos['pago_comprobante_path'] = $archivoNuevo;
                 }
                 $aspirante->update($datos);
@@ -114,7 +114,7 @@ class PagoAdmisionService
         } catch (\Throwable $e) {
             // No dejar archivos sueltos: si no se guardó el registro, el comprobante nuevo sobra
             if ($archivoNuevo) {
-                Storage::disk('public')->delete($archivoNuevo);
+                \App\Support\ArchivoPrivado::borrar($archivoNuevo);
             }
             throw $e;
         }
@@ -135,7 +135,7 @@ class PagoAdmisionService
         return DB::transaction(function () use ($aspirante, $motivo) {
             $aspirante = Aspirante::lockForUpdate()->findOrFail($aspirante->id);
 
-            if ($aspirante->pago_aplicado_id) {
+            if ($aspirante->pagoYaAplicado()) {
                 throw new \DomainException('Este pago ya se aplicó a una matrícula. Para corregirlo, anula ese pago en Pagos.');
             }
 

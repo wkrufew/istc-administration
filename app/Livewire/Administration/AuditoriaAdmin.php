@@ -107,21 +107,29 @@ class AuditoriaAdmin extends Component
             ->toArray();
     }
 
+    /**
+     * Modelos que aparecen en la auditoría, con su nombre para la pantalla. Es la única lista:
+     * de aquí salen el filtro y la etiqueta de cada registro.
+     */
+    public const MODELOS = [
+        'App\\Models\\Pago'                   => 'Pago',
+        'App\\Models\\ObligacionesFinanciera' => 'Obligación Fin.',
+        'App\\Models\\SaldoAFavor'            => 'Saldo a favor',
+        'App\\Models\\Matricula'              => 'Matrícula',
+        'App\\Models\\DetalleMatricula'       => 'Materia de matrícula',
+        'App\\Models\\Convalidacion'          => 'Validación de conocimientos',
+        'App\\Models\\Aspirante'              => 'Aspirante',
+        'App\\Models\\User'                   => 'Usuario',
+        'App\\Models\\ExpedienteDocumento'    => 'Documento del expediente',
+        'App\\Models\\AsignacionDocente'      => 'Asignación docente',
+        'App\\Models\\Carrera'                => 'Carrera',
+        'App\\Models\\Semestre'               => 'Semestre',
+        'App\\Models\\Materia'                => 'Materia',
+    ];
+
     public function modeloLabel(string $class): string
     {
-        return match ($class) {
-            'App\\Models\\Pago'                   => 'Pago',
-            'App\\Models\\Matricula'              => 'Matrícula',
-            'App\\Models\\Carrera'                => 'Carrera',
-            'App\\Models\\Semestre'               => 'Semestre',
-            'App\\Models\\Materia'                => 'Materia',
-            'App\\Models\\ObligacionesFinanciera'  => 'Obligación Fin.',
-            'App\\Models\\User'                   => 'Usuario',
-            'App\\Models\\DetalleMatricula'       => 'Materia de matrícula',
-            'App\\Models\\Aspirante'              => 'Aspirante',
-            'App\\Models\\AsignacionDocente'      => 'Asignación docente',
-            default                               => class_basename($class),
-        };
+        return self::MODELOS[$class] ?? class_basename($class);
     }
 
     public function resetFiltrosCali(): void

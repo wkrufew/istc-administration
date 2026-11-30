@@ -133,16 +133,9 @@
                             bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100
                             focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500 transition text-sm">
                         <option value="">Todos los modelos</option>
-                        <option value="App\Models\Pago">Pago</option>
-                        <option value="App\Models\ObligacionesFinanciera">Obligación Fin.</option>
-                        <option value="App\Models\Matricula">Matrícula</option>
-                        <option value="App\Models\Carrera">Carrera</option>
-                        <option value="App\Models\Semestre">Semestre</option>
-                        <option value="App\Models\Materia">Materia</option>
-                        <option value="App\Models\User">Usuario</option>
-                        <option value="App\Models\DetalleMatricula">Materia de matrícula</option>
-                        <option value="App\Models\Aspirante">Aspirante</option>
-                        <option value="App\Models\AsignacionDocente">Asignación docente</option>
+                        @foreach (\App\Livewire\Administration\AuditoriaAdmin::MODELOS as $clase => $nombreModelo)
+                            <option value="{{ $clase }}">{{ $nombreModelo }}</option>
+                        @endforeach
                     </select>
                 </div>
 
@@ -407,6 +400,9 @@
                 'pago_verificado_at' => 'Verificado el',
                 'pago_comprobante_path' => 'Comprobante del pago',
                 'pago_observacion'   => 'Observación del pago',
+                'acta'               => 'Acta',
+                'archivo'            => 'Archivo',
+                'estudiante_id'      => 'Estudiante (id)',
                 default              => ucfirst(str_replace('_', ' ', $campo)),
             };
         @endphp

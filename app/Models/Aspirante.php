@@ -175,7 +175,14 @@ class Aspirante extends Model
      */
     public function tienePagoAdmisionPorAplicar(): bool
     {
-        return $this->pagoConfirmado() && ! $this->pago_aplicado_id;
+        return $this->pagoConfirmado() && ! $this->pagoYaAplicado();
+    }
+
+    /** Su pago ya se usó en una matrícula (como pago aplicado o como saldo a favor). */
+    public function pagoYaAplicado(): bool
+    {
+        return (bool) $this->pago_aplicado_id
+            || ($this->exists && \App\Models\SaldoAFavor::where('aspirante_id', $this->id)->exists());
     }
 
     /**
@@ -198,7 +205,7 @@ class Aspirante extends Model
     /** El pago de admisión se puede registrar o corregir: aspirante en Verificación o Aprobado y pago aún no aplicado a una matrícula. */
     public function pagoEditable(): bool
     {
-        return in_array($this->estado, ['verificacion', 'aprobado'], true) && ! $this->pago_aplicado_id;
+        return in_array($this->estado, ['verificacion', 'aprobado'], true) && ! $this->pagoYaAplicado();
     }
 
     /** Pago confirmado por secretaría y, si ya se usó, la matrícula a la que se aplicó. Null si no está confirmado. */
@@ -214,7 +221,7 @@ class Aspirante extends Model
             'fecha_pago' => ($this->pago_fecha ?? $this->pago_verificado_at)?->format('d/m/Y'),
             'verificado' => $this->pago_verificado_at?->format('d/m/Y'),
             'matricula'  => $pago?->obligacion?->matricula?->code,
-            'aplicado'   => (bool) $this->pago_aplicado_id,
+            'aplicado'   => $this->pagoYaAplicado(),
         ];
     }
 

@@ -112,8 +112,8 @@ class ExpedienteService
             throw new \InvalidArgumentException("Tipo de documento desconocido: {$tipo}");
         }
 
-        $nombre = $tipo . '-' . Str::random(16) . '.' . strtolower($archivo->getClientOriginalExtension() ?: 'pdf');
-        $path   = $archivo->storeAs("expediente/{$user->id}/{$tipo}", $nombre, self::DISCO);
+        // Extensión según el contenido real del archivo, no según su nombre
+        $path = \App\Support\ArchivoSeguro::guardar($archivo, "expediente/{$user->id}/{$tipo}", self::DISCO, $tipo);
 
         try {
             return DB::transaction(function () use ($user, $tipo, $archivo, $origen, $asignacionId, $variante, $descripcion, $path) {
@@ -340,7 +340,8 @@ class ExpedienteService
                     'user_id'         => $user->id,
                     'tipo'            => $tipo,
                     'archivo_path'    => $path,
-                    'disco'           => 'public',
+                    // El mismo archivo de admisión, en el disco donde está (privado desde la fase 4)
+                    'disco'           => \App\Support\ArchivoPrivado::discoDe($path) ?? \App\Support\ArchivoPrivado::DISCO,
                     'nombre_original' => basename($path),
                     'estado'          => $estado,
                     'observacion'     => $observacion,

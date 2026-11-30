@@ -59,6 +59,12 @@ class EditarDocente extends Component
         return 'editar_usuarios';
     }
 
+    /** Correo, cédula, contraseña y estado de la cuenta no se pueden cambiar aquí (null = sí se pueden). */
+    public function motivoCuentaProtegida(): ?string
+    {
+        return PerfilUsuario::motivoNoPuedeModificar($this->user, 'cambiar el correo, la cédula, la contraseña o el estado de');
+    }
+
     protected function rules(): array
     {
         return ReglasPersona::identidad($this->user->id)
@@ -82,6 +88,16 @@ class EditarDocente extends Component
     public function guardar(): void
     {
         if ($this->sinPermiso($this->permisoEdicion())) return;
+
+        // Cuenta protegida (p. ej. el Administrador editado por secretaría): sus datos personales
+        // sí se guardan; correo, cédula (usuario de la plataforma y clave al reenviar credenciales),
+        // contraseña y estado se quedan como estaban
+        if ($this->motivoCuentaProtegida()) {
+            $this->email     = (string) $this->user->email;
+            $this->cedula    = (string) $this->user->cedula;
+            $this->is_active = (bool) $this->user->is_active;
+            $this->reset(['password', 'password_confirmation']);
+        }
 
         if (! $this->is_active && ($motivo = PerfilUsuario::motivoNoPuedeModificar($this->user, 'desactivar'))) {
             $this->addError('is_active', $motivo);

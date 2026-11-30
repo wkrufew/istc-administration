@@ -53,6 +53,12 @@ class Convalidacion extends Model
         return $this->hasMany(ConvalidacionDetalle::class);
     }
 
+    /** Las actas subidas (máximo una por tipo, ver ConvalidacionDocumento::TIPOS). */
+    public function documentos(): HasMany
+    {
+        return $this->hasMany(ConvalidacionDocumento::class);
+    }
+
     // ── Scopes ────────────────────────────────────────────────────────────────
 
     public function scopeConfirmadas($query)

@@ -34,9 +34,9 @@
                     @endif
                 </div>
                 @unless ($matriculaPendientePago['en_revision'])
-                    <a href="{{ route('administracion.estudiantil.obligaciones-financieras') }}"
+                    <a href="{{ route('administracion.estudiantil.obligaciones-financieras', ['pagar' => 'matricula']) }}"
                        class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold transition-colors flex-shrink-0">
-                        Ir a pagar
+                        Pagar matrícula
                     </a>
                 @endunless
             </div>

@@ -90,14 +90,22 @@ class UsersAdministration extends Component
                       $fechas
                   );
             })
-            ->with('roles')
+            // Lo que necesita el lápiz de cada fila (qué ficha tiene), cargado de una vez para la página
+            ->with(['roles', 'permissions'])
+            ->withExists('matriculas')
             ->paginate(10);
 
         return view('livewire.administration.users-administration', compact('users', 'roles'));
     }
 
+    /** Cambia en cada clic del interruptor de estado: así se vuelve a dibujar con el estado real
+     *  aunque el cambio se rechace (sin permiso, cuenta protegida). */
+    public int $versionEstado = 0;
+
     public function toggleStatus(int $userId): void
     {
+        $this->versionEstado++;
+
         if ($this->sinPermiso('editar_usuarios')) return;
 
         $user = User::findOrFail($userId);

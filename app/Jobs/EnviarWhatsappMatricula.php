@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Models\Matricula;
+use App\Models\ObligacionesFinanciera;
 use App\Services\SettingService;
 use App\Services\WhatsappService;
 use Carbon\Carbon;
@@ -67,16 +68,24 @@ class EnviarWhatsappMatricula implements ShouldQueue
         $nombreInstituto = SettingService::get('instituto.nombre_largo', config('app.name'));
         $urlPlataforma   = SettingService::get('instituto.web', '—');
 
-        // Pago inmediato: matrícula + arrastres + reintegro (los que existan)
+        // Lo que falta del pago inmediato: matrícula + arrastres + reintegro + inscripción (los que
+        // existan), menos lo ya pagado (p. ej. con el pago de admisión). La colegiatura va en cuotas.
         $obligacion  = $matricula->obligacionesFinancieras->firstWhere('tipo', 'MATRICULA');
-        $monto       = $obligacion
-            ? '$' . number_format((float) $matricula->obligacionesFinancieras->sum('monto_final'), 2)
-            : '—';
-        $fechaLimite = $obligacion?->fecha_vencimiento
+        $porPagar    = round((float) $matricula->obligacionesFinancieras
+            ->whereIn('tipo', [...ObligacionesFinanciera::TIPOS_HABILITACION, 'INSCRIPCION'])
+            ->where('estado', '!=', 'Invalidado')
+            ->sum(fn($ob) => max(0, (float) $ob->saldo)), 2);
+        $monto       = match (true) {
+            ! $obligacion  => '—',
+            $porPagar <= 0 => '$0.00 (tu matrícula ya está pagada)',
+            default        => '$' . number_format($porPagar, 2),
+        };
+        $fechaLimite = $obligacion?->fecha_vencimiento && $porPagar > 0
             ? Carbon::parse($obligacion->fecha_vencimiento)->format('d/m/Y')
             : '—';
 
-        if ($this->esPrimerMatricula) {
+        // La bienvenida con credenciales anuncia la cédula como contraseña: no al personal que se matricula
+        if ($this->esPrimerMatricula && \App\Mail\MatriculaConfirmada::credencialesNuevas($matricula)) {
             $whatsapp->enviarBienvenidaConCredenciales(
                 telefono:        $telefono,
                 nombre:          $nombre,

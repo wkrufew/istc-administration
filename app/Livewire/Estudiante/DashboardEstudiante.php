@@ -15,7 +15,6 @@ use App\Models\Pago;
 use App\Models\AsignacionDocente;
 use App\Models\NotaTitulacion;
 use App\Services\EstadoAcademicoService;
-use App\Services\HabilitacionMatriculaService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Computed;
@@ -30,7 +29,8 @@ class DashboardEstudiante extends Component
     {
         $this->idUser = Auth::id();
         // Período activo para la carrera del estudiante
-        $ultimaMatricula  = Auth::user()->matriculas()->with('carrera')->latest()->first();
+        // La misma matrícula "actual" que la app: no la de validación ni una retirada o cancelada
+        $ultimaMatricula  = Matricula::actualDelEstudiante((int) Auth::id(), ['carrera']);
         $periodoDeCarrera = $ultimaMatricula?->carrera?->periodoActual();
         $this->periodoSeleccionado = $periodoDeCarrera?->id ?? Periodo::periodoActivoGlobal()?->id ?? '';
     }
@@ -46,29 +46,16 @@ class DashboardEstudiante extends Component
     #[Computed]
     public function matriculaPendientePago(): ?array
     {
-        $pendiente = Matricula::where('user_id', $this->idUser)
-            ->where('tipo', '!=', Matricula::TIPO_VALIDACION)
-            ->where('estado', 'Pendiente_Pago')
-            ->with('periodo:id,code')
-            ->latest('id')
-            ->first();
+        // El mismo cálculo que "Pagar matrícula" y la app: cuenta los comprobantes en revisión que
+        // cubrirían esta matrícula, aunque se hayan enviado desde una cuota
+        $pendiente = \App\Services\RepartoPagoService::pendienteHabilitacion((int) $this->idUser);
         if (! $pendiente) return null;
 
-        // Matrícula, arrastres y reintegro: lo que bloquea la habilitación
-        $obligacionIds = ObligacionesFinanciera::where('matricula_id', $pendiente->id)
-            ->whereIn('tipo', ObligacionesFinanciera::TIPOS_HABILITACION)
-            ->where('estado', '!=', 'Invalidado')
-            ->pluck('id');
-        if ($obligacionIds->isEmpty()) return null;
-
-        $saldo      = HabilitacionMatriculaService::saldoPendiente($pendiente->id);
-        $enRevision = Pago::whereIn('obligacion_id', $obligacionIds)->where('estado', Pago::ESTADO_PENDIENTE)->exists();
-        if ($saldo <= 0 && ! $enRevision) return null;
-
         return [
-            'saldo'       => $saldo,
-            'en_revision' => $enRevision,
-            'periodo'     => $pendiente->periodo?->code,
+            // Lo que falta enviar; si los comprobantes en revisión ya lo cubren todo, se espera a secretaría
+            'saldo'       => $pendiente['por_enviar'] > 0 ? $pendiente['por_enviar'] : $pendiente['total'],
+            'en_revision' => $pendiente['por_enviar'] <= 0,
+            'periodo'     => $pendiente['periodo'],
         ];
     }
 
@@ -119,11 +106,15 @@ class DashboardEstudiante extends Component
             'periodo',
             'detalles.materia.semestre',
             'detalles.paralelo',
-            'detalles.calificaciones',
+            // Solo notas publicadas por el docente (los borradores no cuentan para el estudiante)
+            'detalles.calificaciones' => fn($q) => $q->where('es_borrador', false),
         ])
             ->where('user_id', $this->idUser)
             ->where('periodo_id', $this->periodoSeleccionado)
             ->where('estado', 'Habilitada')
+            // Con matrícula regular y de validación en el mismo período, la regular (como la app)
+            ->orderByRaw('CASE WHEN tipo = ? THEN 1 ELSE 0 END', [Matricula::TIPO_VALIDACION])
+            ->latest('id')
             ->first();
     }
 
@@ -274,6 +265,7 @@ class DashboardEstudiante extends Component
             ->join('matriculas', 'detalle_matriculas.matricula_id', '=', 'matriculas.id')
             ->where('matriculas.user_id', $this->idUser)
             ->where('calificacions.estado_final', 'Aprobado')
+            ->where('calificacions.es_borrador', false)
             ->pluck('detalle_matriculas.materia_id')
             ->unique()
             ->all();

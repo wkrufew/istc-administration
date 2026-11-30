@@ -260,6 +260,7 @@
                                     {{-- Toggle --}}
                                     <label class="relative inline-flex cursor-pointer items-center">
                                         <input type="checkbox" class="peer sr-only" id="switch-{{ $estudiante->id }}"
+                                            wire:key="estado-{{ $estudiante->id }}-{{ (int) $estudiante->is_active }}-{{ $versionEstado }}"
                                             @if ($estudiante->is_active) checked @endif
                                             wire:click="toggleStatus({{ $estudiante->id }})">
                                         <div

@@ -84,12 +84,12 @@
                 </div>
                 <div>
                     <label class="{{ $label }}">Cédula <span class="text-red-500">*</span></label>
-                    <input type="text" wire:model="cedula" maxlength="20" class="{{ $input }}">
+                    <input type="text" wire:model="cedula" maxlength="20" class="{{ $input }}" @disabled($this->motivoCuentaProtegida())>
                     @error('cedula') <p class="text-red-500 text-xs mt-1">{{ $message }}</p> @enderror
                 </div>
                 <div>
                     <label class="{{ $label }}">Correo electrónico <span class="text-red-500">*</span></label>
-                    <input type="email" wire:model="email" class="{{ $input }}">
+                    <input type="email" wire:model="email" class="{{ $input }}" @disabled($this->motivoCuentaProtegida())>
                     @error('email') <p class="text-red-500 text-xs mt-1">{{ $message }}</p> @enderror
                     <p class="text-[11px] text-slate-400 mt-1">Es también su usuario para ingresar al sistema.</p>
                 </div>
@@ -186,14 +186,17 @@
                 <h3 class="text-sm font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Cambiar contraseña <span class="normal-case font-normal text-slate-400">(opcional)</span></h3>
             </div>
             <div class="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                @if ($motivoProtegida = $this->motivoCuentaProtegida())
+                    <p class="sm:col-span-2 text-xs rounded-lg px-3 py-2 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300">{{ $motivoProtegida }}</p>
+                @endif
                 <div>
                     <label class="{{ $label }}">Nueva contraseña</label>
-                    <input type="password" wire:model="password" autocomplete="new-password" placeholder="Déjala vacía para no cambiarla" class="{{ $input }}">
+                    <input type="password" wire:model="password" autocomplete="new-password" placeholder="Déjala vacía para no cambiarla" class="{{ $input }}" @disabled($this->motivoCuentaProtegida())>
                     @error('password') <p class="text-red-500 text-xs mt-1">{{ $message }}</p> @enderror
                 </div>
                 <div>
                     <label class="{{ $label }}">Confirmar contraseña</label>
-                    <input type="password" wire:model="password_confirmation" autocomplete="new-password" class="{{ $input }}">
+                    <input type="password" wire:model="password_confirmation" autocomplete="new-password" class="{{ $input }}" @disabled($this->motivoCuentaProtegida())>
                 </div>
             </div>
         </div>
@@ -205,7 +208,7 @@
                     <div class="flex items-center gap-4">
                         <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Estado de la cuenta</span>
                         <label class="relative inline-flex cursor-pointer items-center">
-                            <input type="checkbox" wire:model.live="is_active" class="peer sr-only"/>
+                            <input type="checkbox" wire:model.live="is_active" class="peer sr-only" @disabled($this->motivoCuentaProtegida())/>
                             <div class="peer h-6 w-11 rounded-full border bg-slate-200 dark:bg-slate-700 after:absolute after:left-[2px] after:top-0.5 after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:bg-green-600 peer-checked:after:translate-x-full peer-checked:after:border-white"></div>
                         </label>
                         <span class="text-sm font-bold {{ $is_active ? 'text-green-600' : 'text-red-500' }}">{{ $is_active ? 'Activo' : 'Inactivo' }}</span>

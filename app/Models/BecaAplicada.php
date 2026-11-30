@@ -58,8 +58,7 @@ class BecaAplicada extends Model
 
     public function getDocumentoUrlAttribute(): ?string
     {
-        return $this->documento_path
-            ? Storage::disk('public')->url($this->documento_path)
-            : null;
+        // Documento personal: enlace firmado que vence (disco privado, ver ArchivoPrivado)
+        return \App\Support\ArchivoPrivado::url($this->documento_path);
     }
 }

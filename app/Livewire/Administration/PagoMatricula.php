@@ -123,6 +123,9 @@ class PagoMatricula extends Component
             'descripcion' => 'nullable|string|max:500',
         ]);
 
+        // Para la notificación push: qué matrículas esperaban pago antes de este cobro
+        $porHabilitar = \App\Services\Push\PushAutomatico::matriculasPorHabilitar((int) $this->matricula->user_id);
+
         try {
             DB::beginTransaction();
 
@@ -136,14 +139,15 @@ class PagoMatricula extends Component
 
             $comprobantePath = null;
             if ($this->comprobante) {
-                $nombreArchivo = 'comprobante_pago_' . $this->obligacion->tipo . '_' . $this->matricula->id . '_' . now()->format('Ymd_His') . '.' . $this->comprobante->getClientOriginalExtension();
-
-                $comprobantePath = $this->comprobante->storeAs('pagos/comprobantes', $nombreArchivo, 'public');
-                //$comprobantePath = $this->comprobante->store('pagos/comprobantes', 'public');
+                // Extensión según el contenido y nombre no adivinable (ver ArchivoSeguro)
+                $comprobantePath = \App\Support\ArchivoSeguro::guardar($this->comprobante, 'pagos/comprobantes', \App\Support\ArchivoPrivado::DISCO, 'comprobante');
             }
 
             $conceptos = ['MATRICULA' => 'Pago de matrícula', 'ARRASTRE' => 'Pago de arrastres', 'REINTEGRO' => 'Pago de reintegro'];
             $pago = null;
+            // Es un solo cobro: el primer pago es el original y los demás quedan enlazados a él
+            // (pago_origen_id, como el reparto de RepartoPagoService)
+            $original = null;
 
             // Un pago por concepto, por su saldo: PagoObserver recalcula el estado de cada obligación
             foreach ($pendientes as $ob) {
@@ -152,7 +156,7 @@ class PagoMatricula extends Component
                     ->count() + 1;
 
                 $pagoConcepto = Pago::create([
-                    'numero_comprobante' => 'TEMP',
+                    'numero_comprobante' => Pago::numeroProvisional(),
                     'codigo_referencia'  => $this->referencia ?: null,
                     'obligacion_id'      => $ob->id,
                     'monto'              => round((float) $ob->saldo, 2),
@@ -162,8 +166,10 @@ class PagoMatricula extends Component
                     'descripcion'        => $this->descripcion ?: ($conceptos[$ob->tipo] ?? 'Pago') . ' ' . $this->matricula->code,
                     'numero_cuota'       => $numeroCuota,
                     'comprobante_path'   => $comprobantePath,
+                    'pago_origen_id'     => $original?->id,
                 ]);
                 $pagoConcepto->update(['numero_comprobante' => $this->generarNumeroComprobante($pagoConcepto->id, $ob->tipo)]);
+                $original ??= $pagoConcepto;
 
                 // El aviso al estudiante se envía sobre el pago de matrícula (o el primero si ya estaba pagada)
                 if (! $pago || $ob->tipo === 'MATRICULA') {
@@ -177,7 +183,7 @@ class PagoMatricula extends Component
                 : null;
             if ($obligInscripcion && (float) $obligInscripcion->saldo > 0) {
                 $pagoInscripcion = Pago::create([
-                    'numero_comprobante' => 'TEMP',
+                    'numero_comprobante' => Pago::numeroProvisional(),
                     'codigo_referencia'  => $this->referencia ?: null,
                     'obligacion_id'      => $obligInscripcion->id,
                     'monto'              => round((float) $obligInscripcion->saldo, 2),
@@ -186,6 +192,7 @@ class PagoMatricula extends Component
                     'fecha_pago'         => now(),
                     'numero_cuota'       => 1,
                     'comprobante_path'   => $comprobantePath,
+                    'pago_origen_id'     => $original?->id,
                     'descripcion'        => 'Inscripción liquidada con pago de matrícula ' . $this->matricula->code,
                 ]);
                 $pagoInscripcion->update([
@@ -196,6 +203,16 @@ class PagoMatricula extends Component
             HabilitacionMatriculaService::verificar($this->matricula->fresh());
 
             DB::commit();
+
+            // "Registramos tu pago de $X en secretaría. Tu matrícula quedó habilitada."
+            \App\Services\Push\PushAutomatico::pagoAprobado(
+                (int) $this->matricula->user_id,
+                $pago,
+                // Lo cobrado: el pago original y los enlazados a él (el saldo ya se recalculó en 0)
+                round((float) Pago::where(fn($q) => $q->whereKey($original?->id)->orWhere('pago_origen_id', $original?->id))->sum('monto'), 2),
+                $porHabilitar,
+                enCaja: true,
+            );
 
             try {
                 if (isset($pagoInscripcion)) {

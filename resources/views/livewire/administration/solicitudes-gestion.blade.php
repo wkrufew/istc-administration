@@ -109,7 +109,7 @@
                             <td class="px-4 py-3">
                                 <span class="text-xs text-slate-600 dark:text-slate-300">{{ $solicitud->tipoSolicitud->nombre ?? '—' }}</span>
                                 @if ($solicitud->documento_path)
-                                    <a href="{{ Storage::url($solicitud->documento_path) }}" target="_blank"
+                                    <a href="{{ \App\Support\ArchivoPrivado::url($solicitud->documento_path) }}" target="_blank"
                                         title="Ver documento adjunto"
                                         class="inline-flex items-center gap-0.5 mt-1 px-1.5 py-0.5 rounded text-[0.6rem] font-medium bg-blue-500/10 border border-blue-500/20 text-blue-500 hover:bg-blue-500/20 transition">
                                         <svg class="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>

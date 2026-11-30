@@ -47,7 +47,8 @@ return [
     |
     */
 
-    'expiration' => null,
+    // 30 días (también cubre los tokens creados antes de que existiera el vencimiento)
+    'expiration' => (int) env('SANCTUM_EXPIRATION', 60 * 24 * 30),
 
     /*
     |--------------------------------------------------------------------------

@@ -35,7 +35,8 @@ class HorarioEstudiante extends Component
         $this->periodos = Periodo::orderBy('fecha_inicio', 'desc')->get();
 
         // Período activo para la carrera del estudiante, con fallback al primero disponible
-        $ultimaMatricula  = Auth::user()->matriculas()->with('carrera')->latest()->first();
+        // La misma matrícula "actual" que la app: no la de validación ni una retirada o cancelada
+        $ultimaMatricula  = \App\Models\Matricula::actualDelEstudiante((int) Auth::id(), ['carrera']);
         $periodoDeCarrera = $ultimaMatricula?->carrera?->periodoActual();
         $this->periodo_id = $periodoDeCarrera?->id ?? $this->periodos->first()?->id;
     }

@@ -3,7 +3,9 @@
 namespace App\Mail;
 
 use App\Models\Matricula;
+use App\Models\ObligacionesFinanciera;
 use App\Models\Pago;
+use App\Services\RepartoPagoService;
 use App\Services\SettingService;
 use Carbon\Carbon;
 use Illuminate\Bus\Queueable;
@@ -18,13 +20,22 @@ class PagoConfirmado extends Mailable
 
     public string $fechaPago;
     public string $montoFormateado;
+    /** Cómo se aplicó el comprobante cuando cubrió más de una obligación (vacío si fue una sola). */
+    public array $reparto = [];
 
     public function __construct(
         public readonly Pago      $pago,
         public readonly Matricula $matricula,
     ) {
+        $detalle = RepartoPagoService::detalleComprobante($pago);
+
         $this->fechaPago       = Carbon::parse($pago->fecha_pago)->format('d/m/Y H:i');
-        $this->montoFormateado = '$' . number_format((float) $pago->monto, 2);
+        // El total recibido, aunque se haya repartido entre varias obligaciones
+        $this->montoFormateado = '$' . number_format(max((float) $pago->monto, $detalle['total']), 2);
+        // Se explica si cubrió varias obligaciones o si algo quedó como saldo a favor
+        $this->reparto = count($detalle['lineas']) > 1 || collect($detalle['lineas'])->contains('concepto', 'Saldo a favor')
+            ? $detalle['lineas']
+            : [];
     }
 
     public function envelope(): Envelope
@@ -42,8 +53,9 @@ class PagoConfirmado extends Mailable
 
         // Solo mostrar inscripción si el pago actual es de MATRICULA y la inscripción
         // fue liquidada en la misma sesión (±10 min), no para pagos de colegiatura/arrastre/etc.
+        // (si el comprobante se repartió, la inscripción ya aparece en el detalle del reparto)
         $pagoInscripcion = null;
-        if ($this->matricula?->id && $this->pago->obligacion?->tipo === 'MATRICULA') {
+        if (! $this->reparto && $this->matricula?->id && $this->pago->obligacion?->tipo === 'MATRICULA') {
             $base = $this->pago->fecha_pago ?? now();
             $pagoInscripcion = Pago::whereHas('obligacion', fn ($q) =>
                 $q->where('matricula_id', $this->matricula->id)
@@ -72,11 +84,19 @@ class PagoConfirmado extends Mailable
                     'url_portal'   => url('/login'),
                 ],
                 'pagoInscripcion' => $pagoInscripcion,
-                // Este pago completó lo requerido para habilitar (matrícula, arrastres o reintegro)
-                'matriculaHabilitada' => in_array($this->pago->obligacion?->tipo, \App\Models\ObligacionesFinanciera::TIPOS_HABILITACION, true)
-                    && $this->pago->obligacion->estado === 'Pagado'
-                    && $this->matricula?->fresh()?->estado === 'Habilitada',
+                // Este pago (o una de sus partes) completó lo requerido para habilitar
+                'matriculaHabilitada' => $this->completoHabilitacion(),
             ],
         );
+    }
+
+    private function completoHabilitacion(): bool
+    {
+        if ($this->matricula?->fresh()?->estado !== 'Habilitada') return false;
+
+        return collect([$this->pago])->merge($this->pago->partes()->with('obligacion')->get())
+            ->contains(fn(Pago $p) => in_array($p->obligacion?->tipo, ObligacionesFinanciera::TIPOS_HABILITACION, true)
+                && (int) $p->obligacion->matricula_id === (int) $this->matricula->id
+                && $p->obligacion->fresh()?->estado === 'Pagado');
     }
 }

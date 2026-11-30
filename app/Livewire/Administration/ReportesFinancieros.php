@@ -5,6 +5,8 @@ namespace App\Livewire\Administration;
 use App\Models\Carrera;
 use App\Models\ObligacionesFinanciera;
 use App\Models\Periodo;
+use App\Models\SaldoAFavor;
+use App\Services\CuadreCarreraService;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -25,8 +27,12 @@ class ReportesFinancieros extends Component
     // Fila expandida para ver pagos
     public ?int    $expandedId   = null;
 
-    // Tab activo: 'obligaciones' | 'mora'
+    // Tab activo: 'obligaciones' | 'mora' | 'cuadre'
     public string  $tab          = 'obligaciones';
+
+    // Cuadre de carrera: 'problemas' (cobro de más o falta cobrar) | 'todos'
+    public string  $filtroCuadre    = 'problemas';
+    public ?int    $expandedCuadre  = null;
 
     public function mount(): void
     {
@@ -141,7 +147,18 @@ class ReportesFinancieros extends Component
             ->distinct('user_id')
             ->count('user_id');
 
+        // Dinero ya recibido en este período (pago de admisión) que aún no se aplica: se cuenta
+        // desde el día en que se pagó, aunque cubra matrículas de semestres siguientes
+        $saldos = SaldoAFavor::where('carrera_id', $cid)
+            ->whereHas('matriculaOrigen', fn($q) => $q->where('periodo_id', $pid))
+            ->where('estado', SaldoAFavor::ESTADO_VIGENTE)
+            ->get();
+        $adelantado          = round($saldos->sum(fn(SaldoAFavor $s) => $s->disponible()), 2);
+        $estudiantesAdelanto = $saldos->filter(fn(SaldoAFavor $s) => $s->disponible() > 0)->pluck('user_id')->unique()->count();
+
         return [
+            'adelantado'           => $adelantado,
+            'estudiantes_adelanto' => $estudiantesAdelanto,
             'total_obligaciones'   => $totalObligaciones,
             'monto_total'          => $montoTotal,
             'monto_recaudado'      => $montoRecaudado,
@@ -231,6 +248,30 @@ class ReportesFinancieros extends Component
             })
             ->sortByDesc('total_adeudado')
             ->values();
+    }
+
+    // =========================================================================
+    // COMPUTED — CUADRE DE CARRERA (toda la carrera, no solo el período)
+    // =========================================================================
+    /** Se calcula solo con la pestaña abierta: revisa a cada estudiante de la carrera. */
+    #[Computed]
+    public function cuadres()
+    {
+        if ($this->tab !== 'cuadre' || ! $this->carreraId) return collect();
+        $carrera = Carrera::find($this->carreraId);
+        if (! $carrera) return collect();
+
+        return CuadreCarreraService::deCarrera($carrera, $this->filtroCuadre !== 'todos', trim($this->busqueda));
+    }
+
+    public function updatedFiltroCuadre(): void
+    {
+        $this->expandedCuadre = null;
+    }
+
+    public function toggleCuadre(int $userId): void
+    {
+        $this->expandedCuadre = $this->expandedCuadre === $userId ? null : $userId;
     }
 
     public function render()

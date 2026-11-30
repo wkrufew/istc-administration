@@ -82,12 +82,12 @@ class BeneficiosService
                 ->where('cp.is_active', true))
             ->get();
 
-        if ($cuotas->isEmpty()) return 0;
+        $cambiadas = self::rebajarCuotasAdelantadas($userId);
+        if ($cuotas->isEmpty()) return $cambiadas;
 
         $beca      = BecaAplicada::where('user_id', $userId)->where('is_active', true)->first();
         $pctBeca   = $beca ? (float) $beca->porcentaje_aplicado : 0;
         $convenios = [];
-        $cambiadas = 0;
 
         foreach ($cuotas as $cuota) {
             $convenio = $convenios[$cuota->periodo_id] ??= ConvenioAplicado::aplicablesEnPeriodo($userId, (int) $cuota->periodo_id)
@@ -122,6 +122,69 @@ class BeneficiosService
             if ($convenio && $pctConvenio > 0 && $convenio->esSemestral() && ! $convenio->periodo_id) {
                 $convenio->update(['periodo_id' => $cuota->periodo_id]);
             }
+        }
+
+        return $cambiadas;
+    }
+
+    /**
+     * Cuotas pagadas por adelantado (aún no vencen, con pagos aprobados y nada en revisión) del
+     * período en curso: si la beca o el convenio vigentes las rebajan, se rebajan también y lo que
+     * el estudiante pagó de más queda como saldo a favor. Si el descuento baja, no se tocan: ya
+     * se pagaron al precio de ese momento. Devuelve cuántas cuotas cambiaron.
+     */
+    private static function rebajarCuotasAdelantadas(int $userId): int
+    {
+        $cuotas = ObligacionesFinanciera::where('user_id', $userId)
+            ->where('tipo', 'COLEGIATURA')
+            ->whereIn('estado', ['Pagado', 'Parcial'])
+            ->where('monto_final', '>', 0)
+            ->whereDate('fecha_vencimiento', '>=', now()->toDateString())
+            ->whereHas('pagos', fn($p) => $p->where('estado', Pago::ESTADO_APROBADO))
+            ->whereDoesntHave('pagos', fn($p) => $p->whereIn('estado', [Pago::ESTADO_PENDIENTE, Pago::ESTADO_PROCESANDO]))
+            ->whereExists(fn($q) => $q->selectRaw(1)
+                ->from('matriculas as m')
+                ->join('carrera_periodo as cp', 'cp.carrera_id', '=', 'm.carrera_id')
+                ->whereColumn('m.id', 'obligaciones_financieras.matricula_id')
+                ->whereColumn('cp.periodo_id', 'obligaciones_financieras.periodo_id')
+                ->where('cp.is_current', true)
+                ->where('cp.is_active', true))
+            ->lockForUpdate()
+            ->get();
+        if ($cuotas->isEmpty()) return 0;
+
+        $beca    = BecaAplicada::where('user_id', $userId)->where('is_active', true)->first();
+        $pctBeca = $beca ? (float) $beca->porcentaje_aplicado : 0;
+        $cambiadas = 0;
+
+        foreach ($cuotas as $cuota) {
+            $convenio = ConvenioAplicado::aplicablesEnPeriodo($userId, (int) $cuota->periodo_id)->with('tipoConvenio')->first();
+            $pctConvenio = $convenio ? (float) $convenio->porcentaje_aplicado : 0;
+
+            $original  = (float) $cuota->monto_original;
+            $descuento = round($original * min(100, $pctBeca + $pctConvenio) / 100, 2);
+            $final     = max(0, round($original - $descuento, 2));
+            if ($final >= (float) $cuota->monto_final - 0.005) continue; // solo se rebaja
+
+            $cuota->update([
+                'descuento'            => $descuento,
+                'monto_final'          => $final,
+                'beca_aplicada_id'     => $beca && $pctBeca > 0 ? $beca->id : null,
+                'convenio_aplicado_id' => $convenio && $pctConvenio > 0 ? $convenio->id : null,
+                'descripcion'          => self::descripcionConDescuentos($cuota->descripcion, $pctBeca > 0, $pctConvenio > 0),
+            ]);
+
+            $pagado = round((float) $cuota->pagos()->where('estado', Pago::ESTADO_APROBADO)->sum('monto'), 2);
+            if ($pagado - $final > 0.005) {
+                SaldoAFavorService::moverASaldo($cuota, round($pagado - $final, 2), \App\Models\SaldoAFavor::ORIGEN_AJUSTE_BECA,
+                    'descuento de beca o convenio sobre una cuota ya pagada');
+            }
+            $cuota->fresh()->actualizarEstado();
+
+            if ($convenio && $pctConvenio > 0 && $convenio->esSemestral() && ! $convenio->periodo_id) {
+                $convenio->update(['periodo_id' => $cuota->periodo_id]);
+            }
+            $cambiadas++;
         }
 
         return $cambiadas;

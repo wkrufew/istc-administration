@@ -5,7 +5,10 @@ namespace App\Livewire\Estudiante;
 use App\Models\Pago;
 use App\Models\Periodo;
 use App\Models\ObligacionesFinanciera;
+use App\Services\PagoEstudianteService;
+use App\Services\RepartoPagoService;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 use Livewire\WithPagination;
 use Livewire\WithFileUploads;
@@ -36,6 +39,12 @@ class ObligacionesFinancieras extends Component
     public $montoPago       = 0;
     public $descripcionPago = '';
 
+    /** Solo para mostrar en el modal; el tope real lo vuelve a calcular el servicio al guardar. */
+    public $disponiblePago  = 0;
+    public $enRevisionPago  = 0;
+    /** El modal se abrió desde "Pagar matrícula" (un solo comprobante para todos los conceptos). */
+    public bool $pagoDeMatricula = false;
+
     // -------------------------------------------------------------------------
     // MODAL HISTORIAL DE CUOTAS
     // -------------------------------------------------------------------------
@@ -51,11 +60,51 @@ class ObligacionesFinancieras extends Component
         // Default: mostrar todos los períodos para que deudas de períodos anteriores
         // sean visibles inmediatamente, especialmente para egresados sin nueva matrícula.
         $this->filtroPeriodo = '';
+
+        // Enlace "Pagar matrícula" desde el inicio del portal
+        if (request()->query('pagar') === 'matricula') {
+            $this->abrirPagoMatricula();
+        }
     }
 
     // =========================================================================
     // COMPUTED
     // =========================================================================
+
+    /**
+     * Pago adelantado que aún no se aplicó (p. ej. la matrícula del próximo semestre pagada en
+     * admisión). Siempre del usuario autenticado, no de la propiedad pública.
+     */
+    #[Computed]
+    public function saldoAFavor(): float
+    {
+        return \App\Services\SaldoAFavorService::disponibleTotal((int) Auth::id());
+    }
+
+    /** Dónde transferir o depositar (las que Configuración muestra a los estudiantes). */
+    #[Computed]
+    public function cuentasBancarias(): array
+    {
+        return \App\Models\CuentaBancaria::paraEstudiantes();
+    }
+
+    /** Lo que falta para habilitar la matrícula (matrícula, arrastres, reintegro, inscripción). */
+    #[Computed]
+    public function matriculaPorPagar(): ?array
+    {
+        return RepartoPagoService::pendienteHabilitacion((int) Auth::id());
+    }
+
+    /** Cómo se repartiría el monto escrito en el modal (vista previa; el reparto real es al aprobar). */
+    #[Computed]
+    public function repartoPago(): array
+    {
+        if (! $this->obligacionSeleccionada || ! is_numeric($this->montoPago) || (float) $this->montoPago <= 0) {
+            return ['partes' => [], 'sobrante' => 0];
+        }
+
+        return RepartoPagoService::simularEstudiante((int) Auth::id(), (int) $this->obligacionSeleccionada->id, (float) $this->montoPago);
+    }
 
     #[Computed]
     public function periodos()
@@ -168,19 +217,47 @@ class ObligacionesFinancieras extends Component
     // =========================================================================
     // MODAL REGISTRAR PAGO
     // =========================================================================
-    public function abrirModalPago($obligacionId)
+    /** "Pagar matrícula": un solo comprobante para matrícula, arrastres, reintegro e inscripción. */
+    public function abrirPagoMatricula(): void
     {
-        $obligacion = ObligacionesFinanciera::with('pagos')
+        $pendiente = RepartoPagoService::pendienteHabilitacion((int) Auth::id());
+        if (! $pendiente) {
+            $this->dispatch('toast', ['tipo' => 'warning', 'mensaje' => 'Tu matrícula no tiene valores pendientes.']);
+            return;
+        }
+
+        $this->abrirModalPago($pendiente['obligacion_id'], $pendiente['por_enviar']);
+        if ($this->obligacionSeleccionada) {
+            $this->pagoDeMatricula = true;
+        }
+    }
+
+    public function abrirModalPago($obligacionId, ?float $montoSugerido = null)
+    {
+        $obligacion = ObligacionesFinanciera::with('pagos', 'periodo')
             ->where('user_id', $this->idUser)
             ->find($obligacionId);
 
-        if (! $obligacion || in_array($obligacion->estado, ['Pagado', 'Invalidado'])) {
-            $this->dispatch('toast', ['tipo' => 'error', 'mensaje' => 'Esta obligación no está disponible para pago.']);
+        // Pagada, invalidada o una inscripción cuya matrícula sigue abierta (se cubre con ella)
+        if (! $obligacion || ($motivo = PagoEstudianteService::motivoNoPagable($obligacion))) {
+            $this->dispatch('toast', ['tipo' => 'error', 'mensaje' => $motivo ?? 'Esta obligación no está disponible para pago.']);
+            return;
+        }
+
+        // Máximo = lo que debe (esta obligación y lo que sigue en orden) menos lo que ya está en revisión
+        $limite = PagoEstudianteService::limites($obligacion);
+        if ($limite['maximo'] <= 0) {
+            $this->dispatch('toast', ['tipo' => 'warning', 'mensaje' => 'Ya enviaste comprobantes por todo lo que debes. Secretaría los está revisando.']);
             return;
         }
 
         $this->obligacionSeleccionada = $obligacion;
-        $this->montoPago              = $obligacion->saldo;
+        $this->pagoDeMatricula        = false;
+        $this->disponiblePago         = $limite['maximo'];
+        $this->enRevisionPago         = $limite['en_revision'];
+        // Por defecto lo que le falta a esta obligación; puede escribir más para adelantar cuotas
+        $sugerido                     = $montoSugerido ?? ($limite['saldo_elegida'] > 0 ? $limite['saldo_elegida'] : $limite['maximo']);
+        $this->montoPago              = round(min($limite['maximo'], $sugerido), 2);
         $this->metodoPago             = 'Transferencia';
         $this->referencia             = '';
         $this->comprobante            = null;
@@ -200,76 +277,54 @@ class ObligacionesFinancieras extends Component
             'comprobante',
             'montoPago',
             'descripcionPago',
+            'disponiblePago',
+            'enRevisionPago',
+            'pagoDeMatricula',
         ]);
+        unset($this->repartoPago);
     }
 
     public function guardarPago()
     {
         if ($this->sinPermiso('ver_obligaciones_financieras')) return;
 
-        $estudiante    = Auth::user();
+        if (! $this->obligacionSeleccionada) return;
+
         $this->validate([
-            'montoPago'       => 'required|numeric|min:0.01|max:' . ($this->obligacionSeleccionada?->saldo ?? 0),
-            'metodoPago'      => 'required|in:Efectivo,Tarjeta,Transferencia,Deposito,Payphone',
+            'montoPago'       => 'required|numeric|min:0.01',
+            'metodoPago'      => 'required|in:' . implode(',', PagoEstudianteService::METODOS_ESTUDIANTE),
             'referencia'      => 'nullable|string|max:100',
             'comprobante'     => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
             'descripcionPago' => 'nullable|string|max:500',
         ], [
             'comprobante.required' => 'Debe adjuntar el comprobante de pago.',
-            'montoPago.max'        => 'El monto no puede superar el saldo pendiente.',
         ]);
 
         try {
-            $numeroCuota = Pago::where('obligacion_id', $this->obligacionSeleccionada->id)
-                ->whereIn('estado', [Pago::ESTADO_APROBADO, Pago::ESTADO_PENDIENTE])
-                ->count() + 1;
-
-
-            $matricula     = $this->obligacionSeleccionada->matricula;
-            $nombreLimpio  = preg_replace('/[^A-Za-z0-9_\-]/', '', str_replace(' ', '_', $estudiante->name));
-            $identificador = $matricula?->code ?? $estudiante->cedula;
-
-            $nombreArchivo = implode('_', [
-                $this->obligacionSeleccionada->tipo,
-                $identificador,
-                $nombreLimpio,
-                now()->format('Ymd_His'),
-            ]) . '.' . $this->comprobante->getClientOriginalExtension();
-
-            $comprobantePath = $this->comprobante->storeAs(
-                'pagos/comprobantes',
-                $nombreArchivo,
-                'public'
-            );
-
-            $pago = Pago::create([
-                'numero_comprobante' => 'TEMP',
-                'codigo_referencia'  => $this->referencia ?: null,
-                'obligacion_id'      => $this->obligacionSeleccionada->id,
-                'monto'              => $this->montoPago,
-                'metodo_pago'        => $this->metodoPago,
-                'estado'             => Pago::ESTADO_PENDIENTE, // Secretaria verifica
-                'numero_cuota'       => $numeroCuota,
-                'fecha_pago'         => now(),
-                'descripcion'        => $this->descripcionPago
-                    ?: 'Cuota ' . $numeroCuota . ' — ' . $this->obligacionSeleccionada->tipo,
-                'comprobante_path'   => $comprobantePath,
-            ]);
-            $pago->update(['numero_comprobante' => $this->generarNumeroComprobante($pago->id)]);
-
-            if ($this->obligacionSeleccionada->estado === 'Pendiente') {
-                $this->obligacionSeleccionada->update(['estado' => 'Parcial']);
-            }
+            // El tope (saldo − lo que ya está en revisión) y el bloqueo los aplica el servicio
+            PagoEstudianteService::registrar(Auth::user(), (int) $this->obligacionSeleccionada->id, [
+                'monto'       => $this->montoPago,
+                'metodo_pago' => $this->metodoPago,
+                'referencia'  => $this->referencia,
+                'descripcion' => $this->descripcionPago,
+            ], $this->comprobante);
 
             $this->cerrarModalPago();
-            unset($this->obligaciones, $this->totalPagadoPeriodo, $this->deudaPeriodoActual);
+            unset($this->obligaciones, $this->totalPagadoPeriodo, $this->deudaPeriodoActual, $this->matriculaPorPagar);
 
             $this->dispatch('toast', [
                 'tipo'    => 'success',
                 'mensaje' => 'Pago enviado. La secretaría verificará tu comprobante en breve.',
             ]);
-        } catch (\Exception $e) {
-            $this->addError('pago_general', 'Error al registrar el pago: ' . $e->getMessage());
+        } catch (ValidationException $e) {
+            // monto excedido, archivo rechazado u obligación ya no pagable: cada mensaje en su campo
+            $campos = ['monto' => 'montoPago', 'comprobante' => 'comprobante'];
+            foreach ($e->errors() as $campo => $mensajes) {
+                $this->addError($campos[$campo] ?? 'pago_general', $mensajes[0]);
+            }
+        } catch (\Throwable $e) {
+            report($e);
+            $this->addError('pago_general', 'No se pudo registrar el pago. Inténtalo de nuevo.');
         }
     }
 
@@ -293,14 +348,6 @@ class ObligacionesFinancieras extends Component
     {
         $this->showModalHistorial  = false;
         $this->obligacionHistorial = null;
-    }
-
-    // =========================================================================
-    // HELPER
-    // =========================================================================
-    private function generarNumeroComprobante(int $pagoId): string
-    {
-        return 'ISTC-CP-' . $this->obligacionSeleccionada->tipo . '-' . now()->year . '-' . str_pad($pagoId, 5, '0', STR_PAD_LEFT);
     }
 
     // =========================================================================

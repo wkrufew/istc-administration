@@ -405,8 +405,35 @@
                         </table>
                         @endif
 
-                        {{-- ── CREDENCIALES (solo primera matrícula) ──── --}}
-                        @if($esPrimerMatricula && !$esEdicion)
+                        {{-- ── CREDENCIALES (solo primera matrícula de quien viene de admisión: su contraseña
+                             acaba de pasar a ser su cédula). Quien ya tenía cuenta en el instituto (personal
+                             que se matricula) conserva su contraseña: no se le anuncia una que no es. ──── --}}
+                        @if($esPrimerMatricula && !$esEdicion && empty($credencialesNuevas))
+                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+                               style="background-color:#eff6ff;border:2px solid #93c5fd;border-radius:10px;margin-bottom:16px;">
+                            <tr>
+                                <td style="padding:16px 24px;font-size:13px;color:#1e40af;line-height:1.6;">
+                                    <strong>Portal:</strong> ingresa con tu cuenta y contraseña de siempre ({{ $estudiante->email }}).
+                                </td>
+                            </tr>
+                        </table>
+                        {{-- La plataforma virtual tiene su propia cuenta: si no la tenía, se crea con la cédula --}}
+                        @if(!empty($moodle_activo) && !empty($moodle_url))
+                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+                               style="background-color:#f0fdf4;border:2px solid #86efac;border-radius:10px;margin-bottom:16px;">
+                            <tr>
+                                <td style="padding:16px 24px;font-size:13px;color:#166534;line-height:1.6;">
+                                    <strong>Plataforma virtual:</strong>
+                                    <a href="{{ $moodle_url }}" style="color:#14532d;text-decoration:underline;">{{ $moodle_url }}</a><br>
+                                    Usuario: <strong style="font-family:monospace;">{{ $estudiante->cedula ?? '(número de cédula)' }}</strong>.
+                                    Si es tu primera vez en la plataforma, tu contraseña es tu número de cédula;
+                                    si ya tenías cuenta, usa la contraseña de siempre.
+                                </td>
+                            </tr>
+                        </table>
+                        @endif
+                        @endif
+                        @if($esPrimerMatricula && !$esEdicion && !empty($credencialesNuevas))
                         <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
                                style="background-color:#eff6ff;border:2px solid #93c5fd;border-radius:10px;margin-bottom:16px;">
                             <tr>
@@ -501,7 +528,11 @@
                                     </p>
                                     <p style="margin:0;font-size:28px;font-weight:800;color:#15803d;line-height:1;">${{ $monto }}</p>
                                     <p style="margin:10px 0 0;font-size:13px;color:#166534;line-height:1.6;">
-                                        {{ !empty($pagoEnAdmision) ? 'Cubierta con el pago que realizaste en admisión.' : 'Tu pago de matrícula ya está registrado.' }}
+                                        @if(!empty($resumenSaldo) && !$resumenSaldo['es_origen'])
+                                            Cubierta con el pago adelantado que realizaste en admisión.
+                                        @else
+                                            {{ !empty($pagoEnAdmision) ? 'Cubierta con el pago que realizaste en admisión.' : 'Tu pago de matrícula ya está registrado.' }}
+                                        @endif
                                         <strong>Tu matrícula está habilitada</strong>: ya puedes ver tus materias en el portal.
                                     </p>
                                 </td>
@@ -643,6 +674,77 @@
                         </table>
                         @endif
 
+                        {{-- ── DINERO YA PAGADO: pago de admisión o pago adelantado ── --}}
+                        @if(!empty($resumenSaldo) && !$esEdicion)
+                        @php $usd = fn($v) => '$' . number_format((float) $v, 2); @endphp
+                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+                               style="background-color:#ecfdf5;border:2px solid #6ee7b7;border-radius:10px;margin-bottom:16px;">
+                            <tr>
+                                <td style="padding:20px 24px;">
+                                    <p style="margin:0 0 6px;font-size:11px;font-weight:700;color:#065f46;text-transform:uppercase;letter-spacing:0.13em;">
+                                        {{ $resumenSaldo['es_origen'] ? 'Tu pago de admisión' : 'Tu pago adelantado' }}
+                                    </p>
+                                    <p style="margin:0 0 12px;font-size:13px;color:#065f46;line-height:1.6;">
+                                        @if($resumenSaldo['es_origen'])
+                                            Pagaste <strong>{{ $usd($resumenSaldo['pago_total']) }}</strong>{{ $resumenSaldo['fecha'] ? ' el ' . $resumenSaldo['fecha'] : '' }}. Así se aplicó:
+                                        @else
+                                            En admisión adelantaste el pago de tu matrícula{{ $resumenSaldo['fecha'] ? ' (' . $resumenSaldo['fecha'] . ')' : '' }}. En esta matrícula se aplicó así:
+                                        @endif
+                                    </p>
+                                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px;color:#064e3b;">
+                                        @if($resumenSaldo['matricula'] > 0)
+                                        <tr>
+                                            <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;">Matrícula de este semestre</td>
+                                            <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;text-align:right;font-family:monospace;">{{ $usd($resumenSaldo['matricula']) }}</td>
+                                        </tr>
+                                        @endif
+                                        @foreach(['arrastre' => 'Arrastres', 'reintegro' => 'Reintegro'] as $clave => $etiqueta)
+                                            @if(($resumenSaldo[$clave] ?? 0) > 0)
+                                            <tr>
+                                                <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;">{{ $etiqueta }}</td>
+                                                <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;text-align:right;font-family:monospace;">{{ $usd($resumenSaldo[$clave]) }}</td>
+                                            </tr>
+                                            @endif
+                                        @endforeach
+                                        @if(($resumenSaldo['inscripcion'] ?? 0) > 0)
+                                        <tr>
+                                            <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;">Inscripción</td>
+                                            <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;text-align:right;font-family:monospace;">{{ $usd($resumenSaldo['inscripcion']) }}</td>
+                                        </tr>
+                                        @endif
+                                        @if($resumenSaldo['reservado'] > 0)
+                                        <tr>
+                                            <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;">Matrícula de los próximos semestres (pagada por adelantado)</td>
+                                            <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;text-align:right;font-family:monospace;">{{ $usd($resumenSaldo['reservado']) }}</td>
+                                        </tr>
+                                        @endif
+                                        @foreach($resumenSaldo['cuotas'] as $n => $abono)
+                                        <tr>
+                                            <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;">Abono a la cuota {{ $n }} de colegiatura</td>
+                                            <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;text-align:right;font-family:monospace;">{{ $usd($abono) }}</td>
+                                        </tr>
+                                        @endforeach
+                                        @if($resumenSaldo['otro'] > 0)
+                                        <tr>
+                                            <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;">Saldo a favor para tu próxima matrícula</td>
+                                            <td style="padding:6px 0;border-bottom:1px solid #a7f3d0;text-align:right;font-family:monospace;">{{ $usd($resumenSaldo['otro']) }}</td>
+                                        </tr>
+                                        @endif
+                                    </table>
+                                    <p style="margin:12px 0 0;font-size:13px;color:#065f46;line-height:1.6;">
+                                        Matrícula total de tu carrera: <strong>{{ $usd($resumenSaldo['matricula_total']) }}</strong>.
+                                        @if($resumenSaldo['matricula_cubierta'] >= $resumenSaldo['matricula_total'])
+                                            <strong>Ya está pagada por completo</strong>{{ $resumenSaldo['matriculas_cubiertas'] ? ' (' . $resumenSaldo['matriculas_cubiertas'] . ' de ' . $resumenSaldo['semestres'] . ' ' . ($resumenSaldo['semestres'] === 1 ? 'matrícula' : 'matrículas') . ')' : '' }}:
+                                            en los próximos semestres no tendrás que pagar matrícula.
+                                        @else
+                                            Llevas pagados {{ $usd($resumenSaldo['matricula_cubierta']) }}{{ $resumenSaldo['matriculas_cubiertas'] ? ' (' . $resumenSaldo['matriculas_cubiertas'] . ' de ' . $resumenSaldo['semestres'] . ' matrículas)' : '' }}.
+                                        @endif
+                                    </p>
+                                </td>
+                            </tr>
+                        </table>
+                        @endif
+
                         {{-- ── INSCRIPCIÓN (primera matrícula) ────────── --}}
                         @if(isset($montoInscripcion) && $montoInscripcion && $esPrimerMatricula && !$esEdicion)
                         <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
@@ -656,7 +758,7 @@
                                     <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                                         <tr>
                                             <td style="vertical-align:top;">
-                                                <p style="margin:0;font-size:12px;color:#9a3412;">Valor a cancelar</p>
+                                                <p style="margin:0;font-size:12px;color:#9a3412;">{{ !empty($inscripcionPagada) ? 'Pagada' : 'Valor a cancelar' }}</p>
                                                 <p style="margin:4px 0 0;font-size:34px;font-weight:800;color:#c2410c;line-height:1;">
                                                     ${{ $montoInscripcion }}
                                                 </p>
@@ -708,20 +810,34 @@
                                                            color:rgba(255,255,255,0.85);text-transform:uppercase;letter-spacing:0.08em;">Vencimiento</th>
                                                 <th style="padding:8px 14px;text-align:right;font-size:11px;font-weight:600;
                                                            color:rgba(255,255,255,0.85);text-transform:uppercase;letter-spacing:0.08em;">Valor</th>
+                                                @if(!empty($hayAbonosCuotas))
+                                                <th style="padding:8px 14px;text-align:right;font-size:11px;font-weight:600;
+                                                           color:rgba(255,255,255,0.85);text-transform:uppercase;letter-spacing:0.08em;">Abonado</th>
+                                                <th style="padding:8px 14px;text-align:right;font-size:11px;font-weight:600;
+                                                           color:rgba(255,255,255,0.85);text-transform:uppercase;letter-spacing:0.08em;">Pendiente</th>
+                                                @endif
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            @foreach($obligColegiaturas as $i => $cuota)
+                                            @foreach($cuotasDetalle as $i => $cuota)
                                             <tr style="background-color:{{ $i % 2 === 0 ? '#eff6ff' : '#dbeafe' }};border-top:1px solid #bfdbfe;">
                                                 <td style="padding:9px 14px;font-size:13px;color:#1e40af;font-weight:600;">
-                                                    {{ $loop->iteration }}/{{ $obligColegiaturas->count() }}
+                                                    {{ $cuota['n'] }}/{{ $cuotasDetalle->count() }}
                                                 </td>
                                                 <td style="padding:9px 14px;font-size:13px;color:#1e293b;text-align:center;">
-                                                    {{ $cuota->fecha_vencimiento ? \Carbon\Carbon::parse($cuota->fecha_vencimiento)->format('d/m/Y') : '—' }}
+                                                    {{ $cuota['fecha'] }}
                                                 </td>
                                                 <td style="padding:9px 14px;font-size:13px;font-weight:700;color:#1e40af;text-align:right;">
-                                                    ${{ number_format((float) $cuota->monto_final, 2) }}
+                                                    ${{ number_format($cuota['valor'], 2) }}
                                                 </td>
+                                                @if(!empty($hayAbonosCuotas))
+                                                <td style="padding:9px 14px;font-size:13px;color:#047857;text-align:right;">
+                                                    {{ $cuota['abonado'] > 0 ? '$' . number_format($cuota['abonado'], 2) : '—' }}
+                                                </td>
+                                                <td style="padding:9px 14px;font-size:13px;font-weight:700;color:#1e40af;text-align:right;">
+                                                    {{ $cuota['pendiente'] > 0 ? '$' . number_format($cuota['pendiente'], 2) : 'Pagada' }}
+                                                </td>
+                                                @endif
                                             </tr>
                                             @endforeach
                                         </tbody>

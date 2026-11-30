@@ -46,9 +46,7 @@ class ActasOCSController extends Controller
         if ($request->hasFile('file')) {
             $file = $request->file('file');
             $slug = Str::slug($request->title); // convierte título a slug
-            $filename = $slug . '-' . time() . '.' . $file->getClientOriginalExtension();
-
-            $validated['file'] = $file->storeAs('actas-organo-colegiado-superior', $filename, 'public');
+            $validated['file'] = \App\Support\ArchivoSeguro::guardar($file, 'actas-organo-colegiado-superior', 'public', $slug, 'file');
         }
 
         Ocsa::create($validated);
@@ -78,16 +76,10 @@ class ActasOCSController extends Controller
         ])->validate();
 
         if ($request->hasFile('file')) {
-            // Eliminar archivo anterior si existe
-            if ($document->file && Storage::disk('public')->exists($document->file)) {
-                Storage::disk('public')->delete($document->file);
-            }
-
-            $file = $request->file('file');
-            $slug = Str::slug($request->title);
-            $filename = $slug . '-' . time() . '.' . $file->getClientOriginalExtension();
-
-            $validated['file'] = $file->storeAs('actas-organo-colegiado-superior', $filename, 'public');
+            // Primero el nuevo; el anterior se borra solo si el nuevo se guardó
+            $anterior = $document->file;
+            $validated['file'] = \App\Support\ArchivoSeguro::guardar($request->file('file'), 'actas-organo-colegiado-superior', 'public', Str::slug($request->title), 'file');
+            if ($anterior) Storage::disk('public')->delete($anterior);
         }
 
         $document->update($validated);

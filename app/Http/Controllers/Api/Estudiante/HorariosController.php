@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\AsignacionDocente;
 use App\Models\DetalleMatricula;
 use App\Models\Horario;
+use App\Models\Matricula;
 use App\Models\Periodo;
+use App\Services\DiasNoLectivosEstudianteService;
 use Illuminate\Http\Request;
 
 class HorariosController extends Controller
@@ -15,10 +17,15 @@ class HorariosController extends Controller
     {
         $user = $request->user();
 
-        $ultimaMatricula  = $user->matriculas()->with('carrera')->latest()->first();
+        // La matrícula actual: no la de validación ni una retirada o cancelada
+        $ultimaMatricula  = Matricula::actualDelEstudiante($user->id, ['carrera']);
         $periodoDeCarrera = $ultimaMatricula?->carrera?->periodoActual();
 
-        $periodos = Periodo::orderBy('fecha_inicio', 'desc')->get()->map(fn($p) => [
+        // Solo los períodos del estudiante (donde se matriculó) y el actual de su carrera
+        $periodos = Periodo::where(fn($q) => $q
+                ->whereHas('matriculas', fn($m) => $m->where('user_id', $user->id))
+                ->when($periodoDeCarrera, fn($q) => $q->orWhere('id', $periodoDeCarrera->id)))
+            ->orderBy('fecha_inicio', 'desc')->get()->map(fn($p) => [
             'id'          => $p->id,
             'descripcion' => $p->description,
             'es_actual'   => $p->id === $periodoDeCarrera?->id,
@@ -40,41 +47,40 @@ class HorariosController extends Controller
         $dias = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
         $horariosPorDia = array_fill_keys($dias, []);
 
-        $detalles = DetalleMatricula::query()
-            ->whereHas('matricula', fn($q) =>
-                $q->where('user_id', $userId)->where('periodo_id', $periodoId)
-            )
-            ->where('estado', 'Inscrito')
-            ->get(['id', 'materia_id', 'paralelo_id']);
+        // Sus clases del período (la misma consulta que usa el aviso de días no lectivos)
+        $horarios = DiasNoLectivosEstudianteService::horarios($userId, $periodoId)
+            ->whereIn('dia_semana', $dias)
+            ->values();
 
-        if ($detalles->isEmpty()) {
+        if ($horarios->isEmpty()) {
             return response()->json([
                 'success' => true,
-                'data'    => ['periodo_id' => $periodoId, 'horarios_por_dia' => $horariosPorDia],
+                'data'    => ['periodo_id' => $periodoId, 'horarios_por_dia' => $horariosPorDia, 'hoy' => null, 'no_lectivos_proximos' => []],
             ]);
         }
 
-        $horarios = Horario::with(['materia:id,name,code', 'paralelo:id,name'])
+        // Feriados y clases suspendidas de hoy a 2 semanas (misma regla que el horario web)
+        $noLectivos  = DiasNoLectivosEstudianteService::proximos($userId, $periodoId, $horarios);
+        $hoy         = DiasNoLectivosEstudianteService::hoy($noLectivos);
+        $diaHoy      = DiasNoLectivosEstudianteService::DIAS[now()->dayOfWeekIso - 1];
+        $suspendidas = collect($hoy['clases_suspendidas'] ?? [])->flip();
+        $motivoDe    = fn(int $horarioId) => collect($hoy['detalle'] ?? [])
+            ->first(fn($d) => in_array($horarioId, array_column($d['clases'], 'horario_id'), true))['nombre'] ?? null;
+
+        // Docentes de todas sus materias en una sola consulta (antes: una por cada clase de la semana)
+        $docentes = AsignacionDocente::with('docente:id,name')
             ->where('periodo_id', $periodoId)
-            ->where(function ($q) use ($detalles) {
-                foreach ($detalles as $d) {
-                    $q->orWhere(fn($sub) =>
-                        $sub->where('materia_id', $d->materia_id)->where('paralelo_id', $d->paralelo_id)
-                    );
-                }
-            })
-            ->whereIn('dia_semana', $dias)
-            ->orderBy('hora_inicio')
-            ->get();
+            ->whereIn('materia_id', $horarios->pluck('materia_id')->unique())
+            ->whereIn('paralelo_id', $horarios->pluck('paralelo_id')->unique())
+            ->orderBy('id')
+            ->get(['id', 'materia_id', 'paralelo_id', 'docente_id'])
+            ->groupBy(fn($a) => $a->materia_id . '|' . $a->paralelo_id)
+            ->map->first();
 
         foreach ($horarios as $h) {
             if (! array_key_exists($h->dia_semana, $horariosPorDia)) continue;
 
-            $asignacion = AsignacionDocente::with('docente')
-                ->where('materia_id', $h->materia_id)
-                ->where('paralelo_id', $h->paralelo_id)
-                ->where('periodo_id', $periodoId)
-                ->first();
+            $asignacion = $docentes->get($h->materia_id . '|' . $h->paralelo_id);
 
             $horariosPorDia[$h->dia_semana][] = [
                 'id'           => $h->id,
@@ -82,11 +88,15 @@ class HorariosController extends Controller
                 'materia_code' => $h->materia?->code ?? '',
                 'docente'      => $asignacion?->docente?->name ?? 'Sin docente asignado',
                 'aula'         => $h->aula,
-                'hora_inicio'  => $h->hora_inicio,
-                'hora_fin'     => $h->hora_fin,
+                // "HH:mm" en hora local (antes salía como fecha UTC y la app restaba 5 horas)
+                'hora_inicio'  => DiasNoLectivosEstudianteService::hora($h->hora_inicio),
+                'hora_fin'     => DiasNoLectivosEstudianteService::hora($h->hora_fin),
                 'paralelo'     => $h->paralelo?->name,
                 'modalidad'    => $h->modalidad_clase ?? null,
                 'color'        => $this->colorMateria($h->materia_id),
+                // Solo para las clases de hoy: feriado o clase suspendida (aviso amarillo de la app)
+                'suspendida_hoy' => $h->dia_semana === $diaHoy && $suspendidas->has($h->id),
+                'motivo_hoy'     => $h->dia_semana === $diaHoy && $suspendidas->has($h->id) ? $motivoDe($h->id) : null,
             ];
         }
 
@@ -97,7 +107,13 @@ class HorariosController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => ['periodo_id' => $periodoId, 'horarios_por_dia' => $horariosPorDia],
+            'data'    => [
+                'periodo_id'           => $periodoId,
+                'horarios_por_dia'     => $horariosPorDia,
+                // Resumen de hoy (null si es un día normal) y próximos días sin clases
+                'hoy'                  => $hoy ? collect($hoy)->except('detalle')->all() : null,
+                'no_lectivos_proximos' => $noLectivos->all(),
+            ],
         ]);
     }
 

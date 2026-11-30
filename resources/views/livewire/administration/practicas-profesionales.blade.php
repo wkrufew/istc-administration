@@ -602,7 +602,7 @@
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                                 d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                         </svg>
-                                        <a href="{{ Storage::url($cartaAceptacionPath) }}" target="_blank"
+                                        <a href="{{ \App\Support\ArchivoPrivado::url($cartaAceptacionPath) }}" target="_blank"
                                             class="text-xs text-green-700 dark:text-green-400 font-semibold hover:underline truncate flex-1">
                                             Archivo actual — clic para ver
                                         </a>
@@ -633,7 +633,7 @@
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                                 d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                         </svg>
-                                        <a href="{{ Storage::url($informeFinalPath) }}" target="_blank"
+                                        <a href="{{ \App\Support\ArchivoPrivado::url($informeFinalPath) }}" target="_blank"
                                             class="text-xs text-green-700 dark:text-green-400 font-semibold hover:underline truncate flex-1">
                                             Archivo actual — clic para ver
                                         </a>
@@ -664,7 +664,7 @@
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                                                 d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                         </svg>
-                                        <a href="{{ Storage::url($certificadoPath) }}" target="_blank"
+                                        <a href="{{ \App\Support\ArchivoPrivado::url($certificadoPath) }}" target="_blank"
                                             class="text-xs text-green-700 dark:text-green-400 font-semibold hover:underline truncate flex-1">
                                             Archivo actual — clic para ver
                                         </a>

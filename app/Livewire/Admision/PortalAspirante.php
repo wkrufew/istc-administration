@@ -365,7 +365,7 @@ class PortalAspirante extends Component
                ($aspirante->estado === 'verificacion' && $aspirante->cedula_estado === 'rechazado'))) return;
         $this->validate(['archivoCedula' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120'],
             ['archivoCedula.required' => 'Selecciona un archivo.', 'archivoCedula.mimes' => 'Solo PDF, JPG o PNG.', 'archivoCedula.max' => 'Máx. 5 MB.']);
-        $path = $this->archivoCedula->store("aspirantes/{$aspirante->id}/cedula", 'public');
+        $path = $this->archivoCedula->store("aspirantes/{$aspirante->id}/cedula", \App\Support\ArchivoPrivado::DISCO);
         $aspirante->update(['cedula_path' => $path, 'cedula_estado' => 'pendiente']);
         $this->archivoCedula = null;
         $this->notificarSubida('Cédula subida correctamente.');
@@ -378,7 +378,7 @@ class PortalAspirante extends Component
                ($aspirante->estado === 'verificacion' && $aspirante->bachiller_estado === 'rechazado'))) return;
         $this->validate(['archivoBachiller' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120'],
             ['archivoBachiller.required' => 'Selecciona un archivo.', 'archivoBachiller.mimes' => 'Solo PDF, JPG o PNG.', 'archivoBachiller.max' => 'Máx. 5 MB.']);
-        $path = $this->archivoBachiller->store("aspirantes/{$aspirante->id}/bachiller", 'public');
+        $path = $this->archivoBachiller->store("aspirantes/{$aspirante->id}/bachiller", \App\Support\ArchivoPrivado::DISCO);
         $aspirante->update(['bachiller_path' => $path, 'bachiller_estado' => 'pendiente']);
         $this->archivoBachiller = null;
         $this->notificarSubida('Título de bachiller subido correctamente.');
@@ -391,7 +391,7 @@ class PortalAspirante extends Component
                ($aspirante->estado === 'verificacion' && $aspirante->habilitante_estado === 'rechazado'))) return;
         $this->validate(['archivoHabilitante' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120'],
             ['archivoHabilitante.required' => 'Selecciona un archivo.', 'archivoHabilitante.mimes' => 'Solo PDF, JPG o PNG.', 'archivoHabilitante.max' => 'Máx. 5 MB.']);
-        $path = $this->archivoHabilitante->store("aspirantes/{$aspirante->id}/habilitante", 'public');
+        $path = $this->archivoHabilitante->store("aspirantes/{$aspirante->id}/habilitante", \App\Support\ArchivoPrivado::DISCO);
         $aspirante->update(['habilitante_path' => $path, 'habilitante_estado' => 'pendiente']);
         $this->archivoHabilitante = null;
         $this->notificarSubida('Documento habilitante subido correctamente.');
@@ -406,7 +406,7 @@ class PortalAspirante extends Component
             'archivoPago' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
             'pagoMonto'   => 'nullable|numeric|min:0',
         ], ['archivoPago.required' => 'Selecciona el comprobante.', 'archivoPago.mimes' => 'Solo PDF, JPG o PNG.', 'archivoPago.max' => 'Máx. 5 MB.']);
-        $path = $this->archivoPago->store("aspirantes/{$aspirante->id}/pago", 'public');
+        $path = $this->archivoPago->store("aspirantes/{$aspirante->id}/pago", \App\Support\ArchivoPrivado::DISCO);
         $aspirante->update([
             'pago_comprobante_path' => $path,
             'pago_estado'           => 'pendiente',
@@ -427,7 +427,7 @@ class PortalAspirante extends Component
                ($aspirante->estado === 'verificacion' && $aspirante->hoja_vida_estado === 'rechazado'))) return;
         $this->validate(['archivoHojaVida' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120'],
             ['archivoHojaVida.required' => 'Selecciona un archivo.', 'archivoHojaVida.mimes' => 'Solo PDF, JPG o PNG.', 'archivoHojaVida.max' => 'Máx. 5 MB.']);
-        $path = $this->archivoHojaVida->store("aspirantes/{$aspirante->id}/hoja_vida", 'public');
+        $path = $this->archivoHojaVida->store("aspirantes/{$aspirante->id}/hoja_vida", \App\Support\ArchivoPrivado::DISCO);
         $aspirante->update(['hoja_vida_path' => $path, 'hoja_vida_estado' => 'pendiente']);
         $this->archivoHojaVida = null;
         $this->notificarSubida('Hoja de vida subida correctamente.');
@@ -440,7 +440,7 @@ class PortalAspirante extends Component
                ($aspirante->estado === 'verificacion' && $aspirante->cert_laborales_estado === 'rechazado'))) return;
         $this->validate(['archivoCertLaborales' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120'],
             ['archivoCertLaborales.required' => 'Selecciona un archivo.', 'archivoCertLaborales.mimes' => 'Solo PDF, JPG o PNG.', 'archivoCertLaborales.max' => 'Máx. 5 MB.']);
-        $path = $this->archivoCertLaborales->store("aspirantes/{$aspirante->id}/cert_laborales", 'public');
+        $path = $this->archivoCertLaborales->store("aspirantes/{$aspirante->id}/cert_laborales", \App\Support\ArchivoPrivado::DISCO);
         $aspirante->update(['cert_laborales_path' => $path, 'cert_laborales_estado' => 'pendiente']);
         $this->archivoCertLaborales = null;
         $this->notificarSubida('Certificados laborales subidos correctamente.');
@@ -453,7 +453,7 @@ class PortalAspirante extends Component
                ($aspirante->estado === 'verificacion' && $aspirante->cert_cursos_estado === 'rechazado'))) return;
         $this->validate(['archivoCertCursos' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120'],
             ['archivoCertCursos.required' => 'Selecciona un archivo.', 'archivoCertCursos.mimes' => 'Solo PDF, JPG o PNG.', 'archivoCertCursos.max' => 'Máx. 5 MB.']);
-        $path = $this->archivoCertCursos->store("aspirantes/{$aspirante->id}/cert_cursos", 'public');
+        $path = $this->archivoCertCursos->store("aspirantes/{$aspirante->id}/cert_cursos", \App\Support\ArchivoPrivado::DISCO);
         $aspirante->update(['cert_cursos_path' => $path, 'cert_cursos_estado' => 'pendiente']);
         $this->archivoCertCursos = null;
         $this->notificarSubida('Certificados de cursos subidos correctamente.');
@@ -465,7 +465,7 @@ class PortalAspirante extends Component
         if (! in_array($aspirante->estado, ['pendiente', 'proceso'], true)) return;
         $this->validate(['archivoMecanizadoIess' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120'],
             ['archivoMecanizadoIess.required' => 'Selecciona un archivo.', 'archivoMecanizadoIess.mimes' => 'Solo PDF, JPG o PNG.', 'archivoMecanizadoIess.max' => 'Máx. 5 MB.']);
-        $path = $this->archivoMecanizadoIess->store("aspirantes/{$aspirante->id}/mecanizado_iess", 'public');
+        $path = $this->archivoMecanizadoIess->store("aspirantes/{$aspirante->id}/mecanizado_iess", \App\Support\ArchivoPrivado::DISCO);
         $aspirante->update(['mecanizado_iess_path' => $path]);
         $this->archivoMecanizadoIess = null;
         $this->notificarSubida('Mecanizado del IESS subido correctamente.');
@@ -476,7 +476,7 @@ class PortalAspirante extends Component
         $this->validate(['archivoCertDiscapacidad' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120'],
             ['archivoCertDiscapacidad.required' => 'Selecciona el certificado.', 'archivoCertDiscapacidad.mimes' => 'Solo PDF, JPG o PNG.', 'archivoCertDiscapacidad.max' => 'Máx. 5 MB.']);
         $user = auth()->user();
-        $path = $this->archivoCertDiscapacidad->store("users/{$user->id}/conadis", 'public');
+        $path = $this->archivoCertDiscapacidad->store("users/{$user->id}/conadis", \App\Support\ArchivoPrivado::DISCO);
         $user->update(['certificado_discapacidad_path' => $path]);
         $this->archivoCertDiscapacidad = null;
         $this->notificarSubida('Certificado CONADIS subido correctamente.');

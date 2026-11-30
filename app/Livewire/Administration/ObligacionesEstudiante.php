@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Administration;
 
+use App\Support\ArchivoSeguro;
 use Livewire\Attributes\Layout;
 use App\Jobs\EnviarNotificacionPago;
 use App\Jobs\EnviarNotificacionPagoPrimeraMatricula;
@@ -10,9 +11,14 @@ use App\Models\Pago;
 use App\Models\Matricula;
 use App\Models\ObligacionesFinanciera;
 use App\Models\Periodo;
-use App\Services\HabilitacionMatriculaService;
+use App\Models\SaldoAFavor;
+use App\Services\CuadreCarreraService;
+use App\Services\RepartoPagoService;
+use App\Services\SaldoAFavorService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 use Livewire\WithPagination;
 use Livewire\WithFileUploads;
@@ -56,7 +62,6 @@ class ObligacionesEstudiante extends Component
     // -------------------------------------------------------------------------
     public $showModalPago          = false;
     public $obligacionSeleccionada = null;
-    public $obligInscripcionModal  = null; // INSCRIPCION ligada a la matrícula (auto-liquidar)
 
     public $metodoPago      = 'Transferencia';
     public $referencia      = '';
@@ -87,6 +92,14 @@ class ObligacionesEstudiante extends Component
     public $showModalVerificacion   = false;
     public $pagoSeleccionado        = null;
     public $observacionVerificacion = '';
+    /** Cómo se aplicaría el comprobante si se aprueba ahora (RepartoPagoService::previaAprobacion). */
+    public ?array $previaVerificacion = null;
+
+    // -------------------------------------------------------------------------
+    // SALDO A FAVOR (anular con motivo)
+    // -------------------------------------------------------------------------
+    public ?int   $anularSaldoId        = null;
+    public string $motivoAnulacionSaldo = '';
 
     // -------------------------------------------------------------------------
     // MOUNT
@@ -145,6 +158,79 @@ class ObligacionesEstudiante extends Component
             ->paginate(15);
     }
 
+    /** Saldos a favor del estudiante filtrado (vigentes, usados y anulados), con lo disponible. */
+    #[Computed]
+    public function saldosAFavor()
+    {
+        if (! $this->filtroEstudiante) return collect();
+
+        return SaldoAFavor::where('user_id', $this->filtroEstudiante)
+            ->with('matriculaOrigen:id,code')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn(SaldoAFavor $s) => [
+                'id'            => $s->id,
+                'origen'        => $s->origenLabel(),
+                'matricula'     => $s->matriculaOrigen?->code,
+                'fecha'         => $s->fecha_pago?->format('d/m/Y'),
+                'metodo'        => $s->metodo_pago,
+                'monto'         => (float) $s->monto,
+                'usado'         => $s->aplicado(),
+                'disponible'    => $s->disponible(),
+                'estado'        => $s->estado,
+                'monto_anulado' => (float) $s->monto_anulado,
+                'motivo'        => $s->motivo_anulacion,
+            ]);
+    }
+
+    /** Cuadre de carrera del estudiante filtrado: lo que corresponde a la carrera vs lo generado y pagado. */
+    #[Computed]
+    public function cuadres()
+    {
+        return $this->filtroEstudiante
+            ? CuadreCarreraService::deEstudiante((int) $this->filtroEstudiante)
+            : collect();
+    }
+
+    public function iniciarAnulacionSaldo(int $saldoId): void
+    {
+        if ($this->sinPermiso('cancelar_matriculas')) return;
+
+        $this->anularSaldoId        = $saldoId;
+        $this->motivoAnulacionSaldo = '';
+        $this->resetErrorBag('motivoAnulacionSaldo');
+    }
+
+    public function cancelarAnulacionSaldo(): void
+    {
+        $this->anularSaldoId        = null;
+        $this->motivoAnulacionSaldo = '';
+        $this->resetErrorBag('motivoAnulacionSaldo');
+    }
+
+    /** Devolución u otro motivo: el disponible deja de aplicarse. Solo quien puede cancelar matrículas. */
+    public function anularSaldo(): void
+    {
+        if ($this->sinPermiso('cancelar_matriculas')) return;
+
+        $saldo = SaldoAFavor::where('user_id', $this->filtroEstudiante)->find($this->anularSaldoId);
+        if (! $saldo) {
+            $this->cancelarAnulacionSaldo();
+            return;
+        }
+
+        try {
+            SaldoAFavorService::anular($saldo, $this->motivoAnulacionSaldo);
+        } catch (\DomainException $e) {
+            $this->addError('motivoAnulacionSaldo', $e->getMessage());
+            return;
+        }
+
+        $this->cancelarAnulacionSaldo();
+        unset($this->saldosAFavor);
+        $this->dispatch('swal', ['icon' => 'success', 'title' => 'Saldo a favor anulado.', 'timer' => 2000]);
+    }
+
     #[Computed]
     public function estudiantes()
     {
@@ -189,17 +275,43 @@ class ObligacionesEstudiante extends Component
             ->get(['id', 'name', 'cedula']);
     }
 
+    /** Pago general: cuántas obligaciones cubre el orden fijo y cuánto suman (RepartoPagoService). */
     #[Computed]
-    public function obligacionesPendientesPG()
+    public function resumenPG(): array
     {
-        if (! $this->filtroEstudiante) return collect();
+        if (! $this->filtroEstudiante) return ['cantidad' => 0, 'alcance' => 0];
 
-        return ObligacionesFinanciera::with('pagos')
-            ->where('user_id', $this->filtroEstudiante)
-            ->whereIn('estado', ['Pendiente', 'Parcial', 'Vencido'])
-            ->where('tipo', 'COLEGIATURA')
-            ->orderBy('fecha_vencimiento')
-            ->get();
+        return RepartoPagoService::previaCaja((int) $this->filtroEstudiante, null, 0);
+    }
+
+    /** Cobro en caja: cómo se repartiría el monto escrito y hasta cuánto se puede cobrar. */
+    #[Computed]
+    public function repartoCaja(): array
+    {
+        if (! $this->obligacionSeleccionada) return ['alcance' => 0, 'cantidad' => 0, 'partes' => [], 'sobrante' => 0];
+
+        return RepartoPagoService::previaCaja(
+            (int) $this->obligacionSeleccionada->user_id,
+            (int) $this->obligacionSeleccionada->id,
+            is_numeric($this->montoPago) ? (float) $this->montoPago : 0
+        );
+    }
+
+    /**
+     * Comprobantes del estudiante esperando revisión. Se avisa antes de cobrar en caja para no
+     * registrar dos veces el mismo dinero.
+     */
+    #[Computed]
+    public function enRevisionCaja(): array
+    {
+        $userId = $this->obligacionSeleccionada?->user_id ?? ($this->showModalPagoGeneral ? $this->filtroEstudiante : null);
+        if (! $userId) return ['cantidad' => 0, 'monto' => 0];
+
+        $pendientes = Pago::where('estado', Pago::ESTADO_PENDIENTE)
+            ->whereHas('obligacion', fn($q) => $q->where('user_id', $userId))
+            ->get(['id', 'monto']);
+
+        return ['cantidad' => $pendientes->count(), 'monto' => round((float) $pendientes->sum('monto'), 2)];
     }
 
     // =========================================================================
@@ -320,17 +432,18 @@ class ObligacionesEstudiante extends Component
         $this->comprobante            = null;
         $this->descripcionPago        = '';
 
-        // Si es MATRICULA, cargar la INSCRIPCION pendiente de la misma matrícula
-        $this->obligInscripcionModal = null;
+        // Monto precargado: lo que le falta a la obligación. En una matrícula, todo lo que se cobra
+        // para habilitarla (matrícula, arrastres, reintegro e inscripción), como en "Pago de matrícula"
+        $monto = (float) $obligacion->saldo;
         if ($obligacion->tipo === 'MATRICULA' && $obligacion->matricula_id) {
-            $this->obligInscripcionModal = ObligacionesFinanciera::where('matricula_id', $obligacion->matricula_id)
-                ->where('tipo', 'INSCRIPCION')
-                ->whereIn('estado', ['Pendiente', 'Parcial'])
-                ->first();
+            $monto = (float) ObligacionesFinanciera::where('matricula_id', $obligacion->matricula_id)
+                ->whereIn('tipo', [...ObligacionesFinanciera::TIPOS_HABILITACION, 'INSCRIPCION'])
+                ->whereIn('estado', RepartoPagoService::ESTADOS_ABIERTOS)
+                ->get()
+                ->sum(fn($ob) => max(0, (float) $ob->saldo));
         }
-
-        // Monto precargado: saldo de matrícula + inscripción si aplica
-        $this->montoPago = $obligacion->saldo + ($this->obligInscripcionModal?->saldo ?? 0);
+        $this->montoPago = round($monto, 2);
+        unset($this->repartoCaja, $this->enRevisionCaja);
 
         $this->showModalPago = true;
         $this->dispatch('modal-opened');
@@ -342,155 +455,69 @@ class ObligacionesEstudiante extends Component
         $this->showModalPago = false;
         $this->reset([
             'obligacionSeleccionada',
-            'obligInscripcionModal',
             'metodoPago',
             'referencia',
             'comprobante',
             'montoPago',
             'descripcionPago',
         ]);
+        unset($this->repartoCaja, $this->enRevisionCaja);
     }
 
+    /**
+     * Cobro en caja. El monto cubre la obligación elegida y lo que sobra sigue el orden fijo
+     * (matrícula, arrastres, reintegro, inscripción, cuotas): RepartoPagoService.
+     */
     public function guardarPago()
     {
         if ($this->sinPermiso('registrar_pagos')) return;
+        if (! $this->obligacionSeleccionada) return;
 
-        // Re-consultar INSCRIPCION desde DB — no depender de la propiedad serializada por Livewire
-        $obligInscripcion = null;
-        if ($this->obligacionSeleccionada?->tipo === 'MATRICULA'
-            && $this->obligacionSeleccionada?->matricula_id) {
-            $obligInscripcion = ObligacionesFinanciera::where('matricula_id', $this->obligacionSeleccionada->matricula_id)
-                ->where('tipo', 'INSCRIPCION')
-                ->whereIn('estado', ['Pendiente', 'Parcial'])
-                ->first();
-        }
-
-        // Nunca se registra un pago de $0: una obligación ya saldada no se cobra otra vez
-        // (la inscripción pendiente se cobra desde su propia obligación)
-        if ((float) ($this->obligacionSeleccionada?->fresh()?->saldo ?? 0) <= 0) {
+        // Una obligación ya saldada no se cobra otra vez (el modal pudo quedar abierto)
+        if ((float) ($this->obligacionSeleccionada->fresh()?->saldo ?? 0) <= 0) {
             $this->addError('montoPago', 'Esta obligación ya está pagada.');
             return;
         }
 
-        $maxPago = ($this->obligacionSeleccionada?->saldo ?? 0)
-                 + ($obligInscripcion?->saldo ?? 0);
-
         $this->validate([
-            'montoPago'       => 'required|numeric|min:0.01|max:' . $maxPago,
+            'montoPago'       => 'required|numeric|min:0.01',
             'metodoPago'      => 'required|in:Efectivo,Tarjeta,Transferencia,Deposito,Payphone',
             'referencia'      => 'nullable|string|max:100',
             'comprobante'     => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
             'descripcionPago' => 'nullable|string|max:500',
         ]);
 
+        $ruta = null;
         try {
-            DB::beginTransaction();
-
-            $comprobantePath = null;
             if ($this->comprobante) {
-                $estudiante   = $this->obligacionSeleccionada->estudiante;
-                $matricula    = $this->obligacionSeleccionada->matricula;
-                $nombreLimpio = preg_replace('/[^A-Za-z0-9_\-]/', '', str_replace(' ', '_', $estudiante->name));
-
-                $nombreArchivo = implode('_', [
-                    $this->obligacionSeleccionada->tipo,
-                    $matricula->code,
-                    $nombreLimpio,
-                    now()->format('Ymd_His'),
-                ]) . '.' . $this->comprobante->getClientOriginalExtension();
-
-                $comprobantePath = $this->comprobante->storeAs('pagos/comprobantes', $nombreArchivo, 'public');
+                // Extensión según el contenido y nombre no adivinable (ver ArchivoSeguro)
+                $ruta = ArchivoSeguro::guardar($this->comprobante, 'pagos/comprobantes', \App\Support\ArchivoPrivado::DISCO, 'comprobante', 'comprobante');
             }
 
-            // Número de cuota automático
-            $numeroCuota = Pago::where('obligacion_id', $this->obligacionSeleccionada->id)
-                ->whereIn('estado', [Pago::ESTADO_APROBADO, Pago::ESTADO_PENDIENTE])
-                ->count() + 1;
-
-            // Con inscripción el monto recibido cubre primero la matrícula y lo que sobre, la
-            // inscripción: nunca se registra más de lo que realmente se cobró
-            $montoRecibido   = round((float) $this->montoPago, 2);
-            $montoObligacion = $obligInscripcion
-                ? min($montoRecibido, round((float) $this->obligacionSeleccionada->saldo, 2))
-                : $montoRecibido;
-            $montoInscripcion = $obligInscripcion
-                ? min(round($montoRecibido - $montoObligacion, 2), round((float) $obligInscripcion->saldo, 2))
-                : 0;
-
-            $pago = Pago::create([
-                'numero_comprobante' => 'TEMP',
-                'codigo_referencia'  => $this->referencia ?: null,
-                'obligacion_id'      => $this->obligacionSeleccionada->id,
-                'monto'              => $montoObligacion,
-                'metodo_pago'        => $this->metodoPago,
-                'estado'             => Pago::ESTADO_APROBADO,
-                'numero_cuota'       => $numeroCuota,
-                'fecha_pago'         => now(),
-                'descripcion'        => $this->descripcionPago
-                    ?: 'Cuota ' . $numeroCuota . ' — ' . $this->obligacionSeleccionada->tipo,
-                'comprobante_path'   => $comprobantePath,
+            $resultado = RepartoPagoService::registrarEnCaja((int) $this->obligacionSeleccionada->user_id, (int) $this->obligacionSeleccionada->id, [
+                'monto'            => $this->montoPago,
+                'metodo_pago'      => $this->metodoPago,
+                'referencia'       => $this->referencia,
+                'descripcion'      => $this->descripcionPago,
+                'comprobante_path' => $ruta,
             ]);
-            // PagoObserver::created() detecta APROBADO y llama actualizarEstado() — un solo registro de auditoría.
-            // El update solo cambia el comprobante, no el estado, por lo que el observer no vuelve a disparar.
-            $pago->update(['numero_comprobante' => $this->generarNumeroComprobante($pago->id)]);
-
-            // Refrescar desde DB para leer el estado que calculó el observer
-            $this->obligacionSeleccionada->refresh();
-
-            // Si MATRICULA quedó Pagada y sobró dinero: va a la INSCRIPCION
-            if ($this->obligacionSeleccionada->tipo === 'MATRICULA'
-                && $this->obligacionSeleccionada->estado === 'Pagado'
-                && $this->obligacionSeleccionada->matricula_id) {
-
-                if ($obligInscripcion && $montoInscripcion > 0) {
-                    $numeroCuotaInsc = Pago::where('obligacion_id', $obligInscripcion->id)
-                        ->whereIn('estado', [Pago::ESTADO_APROBADO, Pago::ESTADO_PENDIENTE])
-                        ->count() + 1;
-
-                    $pagoInsc = Pago::create([
-                        'numero_comprobante' => 'TEMP',
-                        'codigo_referencia'  => $this->referencia ?: null,
-                        'obligacion_id'      => $obligInscripcion->id,
-                        'monto'              => $montoInscripcion,
-                        'metodo_pago'        => $this->metodoPago,
-                        'estado'             => Pago::ESTADO_APROBADO,
-                        'fecha_pago'         => now(),
-                        'numero_cuota'       => $numeroCuotaInsc,
-                        'comprobante_path'   => $comprobantePath,
-                        'descripcion'        => 'Inscripción liquidada con pago de matrícula',
-                    ]);
-                    // PagoObserver::created() detecta APROBADO y llama actualizarEstado() en INSCRIPCION — un registro.
-                    $pagoInsc->update([
-                        'numero_comprobante' => 'ISTC-CP-INSCRIPCION-' . now()->year . '-' . str_pad($pagoInsc->id, 5, '0', STR_PAD_LEFT),
-                    ]);
-                }
+        } catch (ValidationException $e) {
+            if ($ruta) \App\Support\ArchivoPrivado::borrar($ruta);
+            foreach ($e->errors() as $campo => $mensajes) {
+                $this->addError(['monto' => 'montoPago', 'comprobante' => 'comprobante'][$campo] ?? 'pago_general', $mensajes[0]);
             }
-
-            // Habilita solo si matrícula, arrastres y reintegro quedaron pagados
-            HabilitacionMatriculaService::verificarPorObligacion($this->obligacionSeleccionada);
-
-            DB::commit();
-
-            $this->cerrarModalPago();
-            unset($this->obligaciones);
-            $this->dispatch('swal', ['icon' => 'success', 'title' => 'Pago registrado correctamente.', 'timer' => 2000]);
-
-            try {
-                if (isset($pagoInsc)) {
-                    EnviarNotificacionPagoPrimeraMatricula::dispatch($pago->id, $pagoInsc->id);
-                } else {
-                    EnviarNotificacionPago::dispatch($pago->id);
-                }
-            } catch (\Throwable $e) {
-                Log::warning('ObligacionesEstudiante: no se pudo despachar notificación de pago', [
-                    'pago_id' => $pago->id,
-                    'error'   => $e->getMessage(),
-                ]);
-            }
-        } catch (\Exception $e) {
-            DB::rollBack();
+            return;
+        } catch (\Throwable $e) {
+            if ($ruta) \App\Support\ArchivoPrivado::borrar($ruta);
+            report($e);
             $this->addError('pago_general', 'Error al registrar el pago: ' . $e->getMessage());
+            return;
         }
+
+        $this->cerrarModalPago();
+        unset($this->obligaciones);
+        $this->dispatch('swal', ['icon' => 'success', 'title' => 'Pago registrado correctamente.', 'timer' => 2000]);
+        $this->notificarPago($resultado['pagos']);
     }
 
     // =========================================================================
@@ -503,9 +530,9 @@ class ObligacionesEstudiante extends Component
             return;
         }
 
-        unset($this->obligacionesPendientesPG);
-        if ($this->obligacionesPendientesPG->isEmpty()) {
-            $this->dispatch('swal', ['icon' => 'info', 'title' => 'El estudiante no tiene obligaciones de colegiatura pendientes.']);
+        unset($this->resumenPG);
+        if ($this->resumenPG['cantidad'] === 0) {
+            $this->dispatch('swal', ['icon' => 'info', 'title' => 'El estudiante no tiene obligaciones pendientes.']);
             return;
         }
 
@@ -516,6 +543,7 @@ class ObligacionesEstudiante extends Component
         $this->descripcionPG  = '';
         $this->distribucionPG = [];
         $this->showModalPagoGeneral = true;
+        unset($this->enRevisionCaja);
         $this->dispatch('modal-opened');
     }
 
@@ -524,7 +552,7 @@ class ObligacionesEstudiante extends Component
         $this->dispatch('modal-closed');
         $this->showModalPagoGeneral = false;
         $this->reset(['montoTotalPG', 'metodoPagoPG', 'referenciaPG', 'comprobantePG', 'descripcionPG', 'distribucionPG']);
-        unset($this->obligacionesPendientesPG);
+        unset($this->resumenPG, $this->enRevisionCaja);
     }
 
     public function updatedMontoTotalPG(): void
@@ -532,152 +560,95 @@ class ObligacionesEstudiante extends Component
         $this->recalcularDistribucionPG();
     }
 
+    /** Vista previa con la misma regla que se usará al guardar (RepartoPagoService). */
     public function recalcularDistribucionPG(): void
     {
         $monto = (float) $this->montoTotalPG;
-        if ($monto <= 0) {
+        if ($monto <= 0 || ! $this->filtroEstudiante) {
             $this->distribucionPG = [];
             return;
         }
 
-        $restante = $monto;
-        $dist     = [];
-
-        foreach ($this->obligacionesPendientesPG as $ob) {
-            if ($restante <= 0) break;
-            $saldo = (float) $ob->saldo;
-            if ($saldo <= 0) continue;
-
-            $pagaEsta = round(min($saldo, $restante), 2);
-            $restante = round($restante - $pagaEsta, 2);
-
-            $dist[] = [
-                'id'           => $ob->id,
-                'descripcion'  => $ob->descripcion,
-                'vencimiento'  => $ob->fecha_vencimiento->format('d/m/Y'),
-                'saldo'        => $saldo,
-                'pago'         => $pagaEsta,
-                'queda_pagado' => $pagaEsta >= $saldo,
-            ];
-        }
-
-        $this->distribucionPG = $dist;
+        $this->distribucionPG = collect(RepartoPagoService::previaCaja((int) $this->filtroEstudiante, null, $monto)['partes'])
+            ->map(fn($p) => [
+                'id'           => $p['obligacion_id'],
+                'descripcion'  => $p['concepto'] . ($p['periodo'] ? ' · ' . $p['periodo'] : ''),
+                'vencimiento'  => $p['vence'],
+                'saldo'        => $p['saldo'],
+                'pago'         => $p['monto'],
+                'queda_pagado' => $p['queda_pagado'],
+            ])
+            ->all();
     }
 
     public function guardarPagoGeneral(): void
     {
         if ($this->sinPermiso('registrar_pagos')) return;
 
-        unset($this->obligacionesPendientesPG);
-        $pendientes = $this->obligacionesPendientesPG;
-        $totalDeuda = $pendientes->sum(fn($ob) => $ob->saldo);
-
         $this->validate([
-            'montoTotalPG'  => ['required', 'numeric', 'min:0.01', 'max:' . $totalDeuda],
+            'montoTotalPG'  => ['required', 'numeric', 'min:0.01'],
             'metodoPagoPG'  => 'required|in:Efectivo,Tarjeta,Transferencia,Deposito,Payphone',
             'referenciaPG'  => 'nullable|string|max:100',
             'comprobantePG' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:5120',
             'descripcionPG' => 'nullable|string|max:500',
         ]);
 
+        $ruta = null;
         try {
-            DB::beginTransaction();
-
-            // Recalcular distribución con datos frescos de DB — evita usar montos stale del cliente
-            $pendientesFrescos = ObligacionesFinanciera::with('pagos')
-                ->where('user_id', $this->filtroEstudiante)
-                ->whereIn('estado', ['Pendiente', 'Parcial', 'Vencido'])
-                ->where('tipo', 'COLEGIATURA')
-                ->orderBy('fecha_vencimiento')
-                ->get();
-
-            $montoRestante = (float) $this->montoTotalPG;
-            $distribucion  = [];
-            foreach ($pendientesFrescos as $ob) {
-                if ($montoRestante <= 0) break;
-                $saldo = (float) $ob->saldo;
-                if ($saldo <= 0) continue;
-                $pagaEsta      = round(min($saldo, $montoRestante), 2);
-                $montoRestante = round($montoRestante - $pagaEsta, 2);
-                $distribucion[] = ['ob' => $ob, 'pago' => $pagaEsta];
-            }
-
-            if (empty($distribucion)) {
-                DB::rollBack();
-                $this->dispatch('swal', ['icon' => 'warning', 'title' => 'Sin obligaciones pendientes con saldo al momento de guardar.']);
-                return;
-            }
-
-            $comprobantePath = null;
             if ($this->comprobantePG) {
-                $est          = User::find($this->filtroEstudiante);
-                $nombreLimpio = preg_replace('/[^A-Za-z0-9_\-]/', '', str_replace(' ', '_', $est->name));
-                $nombreArchivo = 'PG_' . $nombreLimpio . '_' . now()->format('Ymd_His')
-                    . '.' . $this->comprobantePG->getClientOriginalExtension();
-                $comprobantePath = $this->comprobantePG->storeAs('pagos/comprobantes', $nombreArchivo, 'public');
+                $ruta = ArchivoSeguro::guardar($this->comprobantePG, 'pagos/comprobantes', \App\Support\ArchivoPrivado::DISCO, 'comprobante_pg', 'comprobantePG');
             }
 
-            // Primer pago para obtener el ID base del lote
-            $primerDistItem = $distribucion[0];
-            $ob0   = $primerDistItem['ob'];
-            $cuota0 = Pago::where('obligacion_id', $ob0->id)
-                ->whereIn('estado', [Pago::ESTADO_APROBADO, Pago::ESTADO_PENDIENTE])
-                ->count() + 1;
-
-            $pagoPrimero = Pago::create([
-                'numero_comprobante' => 'TEMP',
-                'codigo_referencia'  => $this->referenciaPG ?: null,
-                'obligacion_id'      => $ob0->id,
-                'monto'              => $primerDistItem['pago'],
-                'metodo_pago'        => $this->metodoPagoPG,
-                'estado'             => Pago::ESTADO_APROBADO,
-                'numero_cuota'       => $cuota0,
-                'fecha_pago'         => now(),
-                'descripcion'        => $this->descripcionPG ?: 'Pago general de obligaciones',
-                'comprobante_path'   => $comprobantePath,
+            // El reparto se recalcula con datos frescos dentro del servicio (no se usan montos del cliente)
+            $resultado = RepartoPagoService::registrarEnCaja((int) $this->filtroEstudiante, null, [
+                'monto'            => $this->montoTotalPG,
+                'metodo_pago'      => $this->metodoPagoPG,
+                'referencia'       => $this->referenciaPG,
+                'descripcion'      => $this->descripcionPG,
+                'comprobante_path' => $ruta,
+                'serie'            => 'PG',
             ]);
-
-            $loteRef = 'ISTC-PG-' . now()->year . '-' . str_pad($pagoPrimero->id, 5, '0', STR_PAD_LEFT);
-            $pagoPrimero->update([
-                'numero_comprobante' => $loteRef,
-                'descripcion'        => $this->descripcionPG ?: 'Pago general — lote ' . $loteRef,
-            ]);
-
-            // Pagos restantes del lote
-            foreach (array_slice($distribucion, 1) as $i => $distItem) {
-                $ob    = $distItem['ob'];
-                $cuota = Pago::where('obligacion_id', $ob->id)
-                    ->whereIn('estado', [Pago::ESTADO_APROBADO, Pago::ESTADO_PENDIENTE])
-                    ->count() + 1;
-
-                Pago::create([
-                    'numero_comprobante' => $loteRef . '-' . ($i + 2),
-                    'codigo_referencia'  => $this->referenciaPG ?: null,
-                    'obligacion_id'      => $ob->id,
-                    'monto'              => $distItem['pago'],
-                    'metodo_pago'        => $this->metodoPagoPG,
-                    'estado'             => Pago::ESTADO_APROBADO,
-                    'numero_cuota'       => $cuota,
-                    'fecha_pago'         => now(),
-                    'descripcion'        => $this->descripcionPG ?: 'Pago general — lote ' . $loteRef,
-                    'comprobante_path'   => $comprobantePath,
-                ]);
+        } catch (ValidationException $e) {
+            if ($ruta) \App\Support\ArchivoPrivado::borrar($ruta);
+            foreach ($e->errors() as $campo => $mensajes) {
+                $this->addError(['monto' => 'montoTotalPG', 'comprobantePG' => 'comprobantePG'][$campo] ?? 'pg_error', $mensajes[0]);
             }
-
-            DB::commit();
-
-            $numProcesadas = count($distribucion);
-            $this->cerrarModalPagoGeneral();
-            unset($this->obligaciones);
-            $this->dispatch('swal', [
-                'icon'  => 'success',
-                'title' => "Pago general registrado. {$numProcesadas} obligación(es) procesada(s).",
-                'timer' => 3000,
-            ]);
-
-        } catch (\Exception $e) {
-            DB::rollBack();
+            return;
+        } catch (\Throwable $e) {
+            if ($ruta) \App\Support\ArchivoPrivado::borrar($ruta);
+            report($e);
             $this->addError('pg_error', 'Error al registrar el pago: ' . $e->getMessage());
+            return;
+        }
+
+        $numProcesadas = $resultado['pagos']->count();
+        $this->cerrarModalPagoGeneral();
+        unset($this->obligaciones);
+        $this->dispatch('swal', [
+            'icon'  => 'success',
+            'title' => "Pago general registrado. {$numProcesadas} obligación(es) procesada(s).",
+            'timer' => 3000,
+        ]);
+        $this->notificarPago($resultado['pagos']);
+    }
+
+    /** Aviso al estudiante: con inscripción incluida en una matrícula, el correo de primera matrícula. */
+    private function notificarPago(\Illuminate\Support\Collection $pagos): void
+    {
+        $principal   = $pagos->first();
+        $inscripcion = $pagos->first(fn($p) => $p->obligacion?->tipo === 'INSCRIPCION');
+
+        try {
+            if ($principal->obligacion?->tipo === 'MATRICULA' && $inscripcion) {
+                EnviarNotificacionPagoPrimeraMatricula::dispatch($principal->id, $inscripcion->id);
+            } else {
+                EnviarNotificacionPago::dispatch($principal->id);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('ObligacionesEstudiante: no se pudo despachar notificación de pago', [
+                'pago_id' => $principal->id,
+                'error'   => $e->getMessage(),
+            ]);
         }
     }
 
@@ -715,6 +686,10 @@ class ObligacionesEstudiante extends Component
 
         $this->pagoSeleccionado        = Pago::with('obligacion.estudiante')->find($pagoId);
         $this->observacionVerificacion = '';
+        // Cómo se aplicará si se aprueba ahora; si sobra, secretaría decide (duplicado o dinero nuevo)
+        $this->previaVerificacion = $this->pagoSeleccionado?->estado === Pago::ESTADO_PENDIENTE
+            ? RepartoPagoService::previaAprobacion($this->pagoSeleccionado)
+            : null;
         $this->showModalVerificacion   = true;
         $this->dispatch('modal-opened');
     }
@@ -723,48 +698,62 @@ class ObligacionesEstudiante extends Component
     {
         $this->dispatch('modal-closed');
         $this->showModalVerificacion = false;
-        $this->reset(['pagoSeleccionado', 'observacionVerificacion']);
+        $this->reset(['pagoSeleccionado', 'observacionVerificacion', 'previaVerificacion']);
     }
 
-    public function aprobarPago()
+    /**
+     * Aprueba el comprobante y lo reparte con los datos de este momento (RepartoPagoService).
+     * $dineroNuevo: si el comprobante supera lo que el estudiante debe, secretaría confirmó que
+     * es dinero nuevo y lo que sobra queda como saldo a favor. Si es un duplicado, se rechaza.
+     */
+    public function aprobarPago(bool $dineroNuevo = false)
     {
         if ($this->sinPermiso('verificar_pagos')) return;
         if (! $this->pagoSeleccionado) return;
 
         try {
-            DB::beginTransaction();
-
-            $this->pagoSeleccionado->update([
-                'estado'      => Pago::ESTADO_APROBADO,
-                'descripcion' => ($this->pagoSeleccionado->descripcion ?? '')
-                    . ($this->observacionVerificacion ? ' | Obs: ' . $this->observacionVerificacion : ''),
-            ]);
-            // PagoObserver::updated() detecta wasChanged('estado') y llama actualizarEstado() — no duplicar
-
-            // Recargar la obligación desde DB para leer el estado recalculado
-            $obligacion = $this->pagoSeleccionado->obligacion()->first();
-            HabilitacionMatriculaService::verificarPorObligacion($obligacion);
-
-            DB::commit();
-
-            $pagoId = $this->pagoSeleccionado->id;
-
-            $this->cerrarVerificacion();
-            unset($this->obligaciones);
-            $this->dispatch('swal', ['icon' => 'success', 'title' => 'Pago aprobado correctamente.', 'timer' => 2000]);
-
-            try {
-                EnviarNotificacionPago::dispatch($pagoId);
-            } catch (\Throwable $e) {
-                Log::warning('ObligacionesEstudiante: no se pudo despachar notificación de aprobación', [
-                    'pago_id' => $pagoId,
-                    'error'   => $e->getMessage(),
-                ]);
-            }
-        } catch (\Exception $e) {
-            DB::rollBack();
+            $resultado = RepartoPagoService::aprobar($this->pagoSeleccionado, $dineroNuevo, $this->observacionVerificacion ?: null);
+        } catch (\DomainException $e) {
+            // Algo cambió desde que se abrió (otro pago, otra revisión): se muestra el reparto actual
+            $fresco = $this->pagoSeleccionado->fresh();
+            $this->previaVerificacion = $fresco?->estado === Pago::ESTADO_PENDIENTE ? RepartoPagoService::previaAprobacion($fresco) : null;
+            $this->dispatch('swal', ['icon' => 'warning', 'title' => 'Revisa el comprobante', 'text' => $e->getMessage()]);
+            return;
+        } catch (\Throwable $e) {
+            report($e);
             $this->dispatch('swal', ['icon' => 'error', 'title' => 'Error al aprobar el pago', 'text' => $e->getMessage()]);
+            return;
         }
+
+        $this->cerrarVerificacion();
+        unset($this->obligaciones, $this->saldosAFavor);
+        $this->dispatch('swal', [
+            'icon'  => 'success',
+            'title' => 'Pago aprobado correctamente.',
+            'text'  => $resultado['sobrante'] > 0
+                ? '$' . number_format($resultado['sobrante'], 2) . ' quedaron como saldo a favor del estudiante.'
+                : null,
+            'timer' => 2500,
+        ]);
+
+        try {
+            EnviarNotificacionPago::dispatch($resultado['pago']->id);
+        } catch (\Throwable $e) {
+            Log::warning('ObligacionesEstudiante: no se pudo despachar notificación de aprobación', [
+                'pago_id' => $resultado['pago']->id,
+                'error'   => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /** "Es el mismo pago que ya se registró": se rechaza con ese motivo. */
+    public function rechazarDuplicado(): void
+    {
+        if (trim((string) $this->observacionVerificacion) === '') {
+            $this->observacionVerificacion = 'Pago duplicado: este dinero ya se registró en otro pago.';
+        }
+
+        $this->rechazarPago();
     }
 
     public function rechazarPago()
@@ -780,17 +769,29 @@ class ObligacionesEstudiante extends Component
 
         if (! $this->pagoSeleccionado) return;
 
+        // Solo se rechaza lo que sigue en revisión (un pago ya aprobado y repartido no se toca aquí)
+        if ($this->pagoSeleccionado->fresh()?->estado !== Pago::ESTADO_PENDIENTE) {
+            $this->cerrarVerificacion();
+            $this->dispatch('swal', ['icon' => 'warning', 'title' => 'Este comprobante ya fue revisado.']);
+            return;
+        }
+
         try {
             DB::beginTransaction();
 
             $this->pagoSeleccionado->update([
-                'estado'      => Pago::ESTADO_RECHAZADO,
-                'descripcion' => ($this->pagoSeleccionado->descripcion ?? '')
+                'estado'         => Pago::ESTADO_RECHAZADO,
+                'descripcion'    => ($this->pagoSeleccionado->descripcion ?? '')
                     . ' | Rechazado: ' . $this->observacionVerificacion,
+                // En su propio campo: la app lo muestra con "Volver a enviar"
+                'motivo_rechazo' => \Illuminate\Support\Str::limit(trim($this->observacionVerificacion), 497),
             ]);
             // PagoObserver::updated() detecta wasChanged('estado') y llama actualizarEstado() — no duplicar
 
             DB::commit();
+
+            // Notificación push al estudiante con el motivo (nunca impide el rechazo)
+            \App\Services\Push\PushAutomatico::pagoRechazado($this->pagoSeleccionado->fresh(), $this->observacionVerificacion);
 
             $this->cerrarVerificacion();
             unset($this->obligaciones);
@@ -804,11 +805,6 @@ class ObligacionesEstudiante extends Component
     // =========================================================================
     // HELPERS
     // =========================================================================
-    private function generarNumeroComprobante(int $pagoId): string
-    {
-        return 'ISTC-CP-' . $this->obligacionSeleccionada->tipo . '-' . now()->year . '-' . str_pad($pagoId, 5, '0', STR_PAD_LEFT);
-    }
-
     public function seleccionarFiltroEstudiante($id, $nombre, $cedula)
     {
         $this->filtroEstudiante       = $id;

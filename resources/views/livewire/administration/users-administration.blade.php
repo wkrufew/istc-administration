@@ -366,6 +366,7 @@
                                     @can('editar_usuarios')
                                     <label class="relative inline-flex cursor-pointer items-center">
                                         <input type="checkbox" class="peer sr-only" id="switch-{{ $user->id }}"
+                                            wire:key="estado-{{ $user->id }}-{{ (int) $user->is_active }}-{{ $versionEstado }}"
                                             @if ($user->is_active) checked @endif
                                             wire:click="toggleStatus({{ $user->id }})">
                                         <div class="peer h-5 w-9 rounded-full
@@ -405,8 +406,23 @@
                                     @endcan
 
                                     {{-- Ficha: datos personales en su sección (Estudiantes / Docentes / Aspirantes) --}}
-                                    @php $rutaFicha = \App\Support\PerfilUsuario::rutaFicha($user); @endphp
-                                    @if($rutaFicha)
+                                    @php
+                                        ['ruta' => $rutaFicha, 'motivo' => $motivoSinFicha] = \App\Support\PerfilUsuario::atajoFicha($user);
+                                    @endphp
+                                    @if(! $rutaFicha)
+                                    {{-- Sin ficha (o sin permiso para verla): el lápiz queda en su lugar, desactivado y explicando por qué --}}
+                                    <span title="{{ $motivoSinFicha }}" aria-label="{{ $motivoSinFicha }}" aria-disabled="true"
+                                        class="inline-flex items-center justify-center h-8 w-8 rounded-lg cursor-not-allowed
+                                               border border-slate-200 dark:border-slate-700/60 bg-slate-50 dark:bg-slate-800/40
+                                               text-slate-300 dark:text-slate-600">
+                                        <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" fill="none"
+                                            viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"
+                                            stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                                            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                                        </svg>
+                                    </span>
+                                    @else
                                     <a href="{{ $rutaFicha }}"
                                         title="Ver ficha (datos personales)"
                                         class="inline-flex items-center justify-center h-8 w-8 rounded-lg

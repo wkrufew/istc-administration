@@ -52,7 +52,8 @@ class ActaCalificacionesEstudiante extends Component
             foreach ($semestre->materias->sortBy('name') as $materia) {
                 // Buscar el detalle de matrícula del estudiante para esta materia
                 $detalle = \App\Models\DetalleMatricula::with([
-                    'calificaciones' => fn($q) => $q->orderByDesc('numero_intento'),
+                    // Solo notas publicadas por el docente (los borradores no se muestran)
+                    'calificaciones' => fn($q) => $q->where('es_borrador', false)->orderByDesc('numero_intento'),
                     'paralelo',
                 ])
                     ->where('user_id', $userId)

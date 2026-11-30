@@ -174,6 +174,41 @@
                             </tr>
                         </table>
 
+                        {{-- ── CÓMO SE APLICÓ (el comprobante cubrió varias obligaciones) ── --}}
+                        @if(!empty($reparto))
+                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+                               style="border:1px solid #bfdbfe;border-radius:12px;margin-bottom:24px;overflow:hidden;">
+                            <tr>
+                                <td bgcolor="#1d4ed8" style="background-color:#1d4ed8;padding:13px 20px;">
+                                    <p style="margin:0;color:#ffffff;font-size:12px;font-weight:700;
+                                               letter-spacing:0.10em;text-transform:uppercase;">
+                                        Cómo se aplicó tu pago
+                                    </p>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td bgcolor="#eff6ff" style="background-color:#eff6ff;padding:16px 20px;">
+                                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                                        @foreach($reparto as $linea)
+                                        <tr>
+                                            <td bgcolor="#eff6ff" style="background-color:#eff6ff;padding:7px 0;border-bottom:1px solid #dbeafe;
+                                                        font-size:13px;color:#1e3a8a;">{{ $linea['concepto'] }}</td>
+                                            <td bgcolor="#eff6ff" style="background-color:#eff6ff;padding:7px 0;border-bottom:1px solid #dbeafe;
+                                                        font-size:13px;font-weight:700;color:#1e3a8a;text-align:right;">
+                                                ${{ number_format((float) $linea['monto'], 2) }}
+                                            </td>
+                                        </tr>
+                                        @endforeach
+                                    </table>
+                                    <p style="margin:10px 0 0;font-size:12px;color:#1e40af;line-height:1.6;">
+                                        El pago cubre primero la matrícula, los arrastres, el reintegro y la inscripción, y después
+                                        tus cuotas, de la más antigua a la más nueva. El saldo a favor se aplica en tu próxima matrícula.
+                                    </p>
+                                </td>
+                            </tr>
+                        </table>
+                        @endif
+
                         {{-- ── COMPROBANTE INSCRIPCIÓN (si fue primera matrícula) ── --}}
                         @if(isset($pagoInscripcion) && $pagoInscripcion)
                         <table role="presentation" width="100%" cellpadding="0" cellspacing="0"

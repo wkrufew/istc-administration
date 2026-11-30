@@ -10,6 +10,10 @@ use App\Models\Matricula;
 use App\Models\ObligacionesFinanciera;
 use App\Models\Pago;
 use App\Models\Periodo;
+use App\Services\DiasNoLectivosEstudianteService;
+use App\Services\RepartoPagoService;
+use App\Services\SaldoAFavorService;
+use App\Support\Dinero;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -20,10 +24,8 @@ class DashboardController extends Controller
         $user   = $request->user();
         $userId = $user->id;
 
-        $ultimaMatricula  = Matricula::with(['carrera', 'periodo'])
-            ->where('user_id', $userId)
-            ->latest()
-            ->first();
+        // La matrícula actual no es la de validación ni una retirada o cancelada
+        $ultimaMatricula  = Matricula::actualDelEstudiante($userId, ['carrera', 'periodo']);
 
         $periodoActual = $ultimaMatricula?->carrera?->periodoActual();
         $periodoId     = $periodoActual?->id;
@@ -41,11 +43,16 @@ class DashboardController extends Controller
 
         // ── Materias inscritas ────────────────────────────────────────────
         $materiasInscritas = 0;
-        if ($periodoId && $ultimaMatricula) {
+        // Solo si su matrícula es del período en curso (no las de un semestre anterior)
+        if ($periodoId && $ultimaMatricula && (int) $ultimaMatricula->periodo_id === (int) $periodoId) {
             $materiasInscritas = DetalleMatricula::where('matricula_id', $ultimaMatricula->id)
                 ->where('estado', 'Inscrito')
                 ->count();
         }
+
+        // ── Días no lectivos (período en curso de su carrera, como "Tus clases de hoy") ──
+        $noLectivos = $periodoId ? DiasNoLectivosEstudianteService::proximos($userId, $periodoId) : collect();
+        $hoy        = DiasNoLectivosEstudianteService::hoy($noLectivos);
 
         // ── Avisos no leídos ──────────────────────────────────────────────
         $avisosSinLeer  = 0;
@@ -53,17 +60,7 @@ class DashboardController extends Controller
         $periodoActivo  = Periodo::periodoActivoGlobal();
 
         if ($periodoActivo) {
-            $asignacionIds = AsignacionDocente::where('periodo_id', $periodoActivo->id)
-                ->whereExists(function ($query) use ($userId, $periodoActivo) {
-                    $query->select(DB::raw(1))
-                        ->from('detalle_matriculas')
-                        ->join('matriculas', 'matriculas.id', '=', 'detalle_matriculas.matricula_id')
-                        ->whereColumn('detalle_matriculas.materia_id', 'asignacion_docentes.materia_id')
-                        ->whereColumn('detalle_matriculas.paralelo_id', 'asignacion_docentes.paralelo_id')
-                        ->where('matriculas.user_id', $userId)
-                        ->where('matriculas.periodo_id', $periodoActivo->id);
-                })
-                ->pluck('id');
+            $asignacionIds = AsignacionDocente::idsDelEstudiante($userId, $periodoActivo->id);
 
             if ($asignacionIds->isNotEmpty()) {
                 $avisosSinLeer = Aviso::whereIn('asignacion_docente_id', $asignacionIds)
@@ -114,10 +111,25 @@ class DashboardController extends Controller
                     'nombre' => $ultimaMatricula->carrera->name,
                     'codigo' => $ultimaMatricula->carrera->code,
                 ] : null,
+                // Aviso amarillo de "Tus clases de hoy": feriado o clases suspendidas (null si es un día
+                // normal) y los próximos días sin clases de las siguientes 2 semanas
+                'hoy'                  => $hoy ? collect($hoy)->except('detalle')->all() : null,
+                'no_lectivos_proximos' => $noLectivos->all(),
+                // Lo que falta para habilitar la matrícula ("Pagar matrícula": un solo comprobante); null si nada
+                'matricula_pendiente' => RepartoPagoService::pendienteHabilitacion($userId),
                 'materias_inscritas' => $materiasInscritas,
-                'deuda_actual'       => round((float) $deudaActual, 2),
+                'deuda_actual'       => Dinero::api($deudaActual),
+                // Pago adelantado que aún no se aplicó (se aplica solo en la próxima matrícula)
+                'saldo_a_favor'      => Dinero::api(SaldoAFavorService::disponibleTotal($userId)),
                 'avisos_sin_leer'    => $avisosSinLeer,
                 'avisos_recientes'   => $avisosRecientes,
+                // Notificaciones push sin leer de la bandeja (últimos 30 días)
+                'notificaciones_sin_leer' => \App\Services\Push\PushService::sinLeer($userId),
+                // Etiquetas de la ficha del inicio: cómo ingresó y sus becas o convenios
+                'ingreso'    => $ultimaMatricula?->carrera
+                    ? \Illuminate\Support\Arr::only(\App\Services\PerfilAcademicoService::ingreso($userId, $ultimaMatricula->carrera), ['tipo', 'descripcion'])
+                    : null,
+                'beneficios' => \App\Services\PerfilAcademicoService::beneficios($userId, $periodoId),
             ],
         ]);
     }

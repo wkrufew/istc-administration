@@ -423,7 +423,7 @@ class ConveniosEstudiantes extends Component
 
         $documentoPath = null;
         if ($this->documento) {
-            $documentoPath = $this->documento->store('convenios/documentos', 'public');
+            $documentoPath = $this->documento->store('convenios/documentos', \App\Support\ArchivoPrivado::DISCO);
         }
 
         $data = [

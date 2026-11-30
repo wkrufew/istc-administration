@@ -86,6 +86,13 @@ Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
 });
 
+// Archivos privados (comprobantes, documentos de admisión, solicitudes, retiros, becas, prácticas):
+// solo con un enlace firmado que vence, generado por una pantalla que ya autorizó al usuario
+// (web, portal del aspirante o la app). Sin sesión porque la app los abre fuera del navegador.
+Route::get('archivo', [\App\Http\Controllers\ArchivoPrivadoController::class, 'ver'])
+    ->middleware(['signed', 'throttle:60,1'])
+    ->name('archivo.privado');
+
 // Rutas protegidas para usuarios autenticados con roles específicos
 Route::middleware([
     'auth:sanctum',
@@ -103,6 +110,10 @@ Route::middleware([
         Route::get('/', function () {
             return view('administracion.administrativa');
         })->name('dashboard');
+        // Notificaciones push de la app: novedades, envíos dirigidos, historial y automáticos
+        Route::get('notificaciones', \App\Livewire\Administration\NotificacionesPush::class)
+            ->middleware('permission:enviar_notificaciones_push')
+            ->name('notificaciones.index');
         // GESTIÓN DE ROLES - Solo para usuarios con permisos específicos
         Route::middleware('permission:asignar_roles')->group(function () {
             Route::resource('roles', RoleController::class)->names('roles')->except('show');
@@ -188,11 +199,16 @@ Route::middleware([
 
         Route::get('titulacion/acta/{userId}', ActaCalificacionAdmin::class)->name('titulacion.acta');
 
-        // Validación de conocimientos
+        // Validación de conocimientos: es parte de la matriculación (mismo permiso que el menú)
         Route::get('convalidaciones', \App\Livewire\Administration\ConvalidacionesIndex::class)
+             ->middleware('permission:gestionar_matriculas')
              ->name('convalidaciones.index');
         Route::get('convalidacion/{userId}', \App\Livewire\Administration\ConvalidacionConocimiento::class)
+             ->middleware('permission:gestionar_matriculas')
              ->name('convalidacion.conocimiento');
+        // Ver un acta: quien gestiona matrículas o estudiantes (lo verifica el controlador)
+        Route::get('convalidaciones/actas/{documento}', [\App\Http\Controllers\Administration\ActaValidacionController::class, 'ver'])
+             ->name('convalidaciones.acta');
         // Actas de organo de colegiado superior
         Route::resource('actas-colegiado', ActasOCSController::class)->names('actas-colegiado');
         // Normas Aprobadas

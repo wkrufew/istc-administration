@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Administration;
 
+use App\Support\ArchivoSeguro;
 use App\Models\DocumentoInstitucional;
 use App\Models\Setting;
 use App\Services\SettingService;
@@ -203,28 +204,21 @@ class AdminSettings extends Component
         ]);
 
         // Subir logo
+        // Primero se guarda el nuevo y luego se borra el anterior: si el nuevo se rechaza, el
+        // instituto no se queda sin logo. El nombre cambia en cada subida (el navegador no
+        // muestra el logo viejo guardado en caché).
         if ($this->nuevoLogo) {
-            if ($this->instituto_logo_path) {
-                Storage::disk('public')->delete($this->instituto_logo_path);
-            }
-            $this->instituto_logo_path = $this->nuevoLogo->storeAs(
-                'settings',
-                'logo.' . $this->nuevoLogo->getClientOriginalExtension(),
-                'public'
-            );
+            $anterior = $this->instituto_logo_path;
+            $this->instituto_logo_path = ArchivoSeguro::guardar($this->nuevoLogo, 'settings', 'public', 'logo', 'nuevoLogo');
+            if ($anterior) Storage::disk('public')->delete($anterior);
             $this->nuevoLogo = null;
         }
 
         // Subir favicon
         if ($this->nuevoFavicon) {
-            if ($this->instituto_favicon_path) {
-                Storage::disk('public')->delete($this->instituto_favicon_path);
-            }
-            $this->instituto_favicon_path = $this->nuevoFavicon->storeAs(
-                'settings',
-                'favicon.' . $this->nuevoFavicon->getClientOriginalExtension(),
-                'public'
-            );
+            $anterior = $this->instituto_favicon_path;
+            $this->instituto_favicon_path = ArchivoSeguro::guardar($this->nuevoFavicon, 'settings', 'public', 'favicon', 'nuevoFavicon');
+            if ($anterior) Storage::disk('public')->delete($anterior);
             $this->nuevoFavicon = null;
         }
 
@@ -561,9 +555,11 @@ class AdminSettings extends Component
 
     public function subirRecurso(): void
     {
-        $rules = ['recursoArchivo' => 'required|file|max:20480'];
+        // Antes aceptaba cualquier archivo; ahora solo documentos e imágenes
+        $rules = ['recursoArchivo' => 'required|file|mimes:pdf,doc,docx,xls,xlsx,ppt,pptx,odt,ods,odp,jpg,jpeg,png,webp|max:20480'];
         $messages = [
             'recursoArchivo.required' => 'Selecciona un archivo.',
+            'recursoArchivo.mimes'    => 'Sube un PDF, un documento de Office o una imagen.',
             'recursoArchivo.max'      => 'El archivo no puede superar 20 MB.',
         ];
 
@@ -579,19 +575,16 @@ class AdminSettings extends Component
             ? trim($this->recursoNombreOtro)
             : ($nombreMapa[$this->recursoTipoActivo] ?? $this->recursoTipoActivo);
 
-        $existing = DocumentoInstitucional::where('tipo', $this->recursoTipoActivo)->first();
-        if ($existing) {
-            Storage::disk('public')->delete($existing->path);
-        }
-
-        $ext      = $this->recursoArchivo->getClientOriginalExtension();
-        $filename = $this->recursoTipoActivo . '-' . time() . '.' . $ext;
-        $path     = $this->recursoArchivo->storeAs('docs-institucionales', $filename, 'public');
+        // Primero el nuevo; el anterior se borra recién cuando el nuevo quedó registrado
+        $path     = ArchivoSeguro::guardar($this->recursoArchivo, 'docs-institucionales', 'public', $this->recursoTipoActivo, 'recursoArchivo');
+        $anterior = DocumentoInstitucional::where('tipo', $this->recursoTipoActivo)->value('path');
 
         DocumentoInstitucional::updateOrCreate(
             ['tipo' => $this->recursoTipoActivo],
             ['nombre' => $nombre, 'path' => $path]
         );
+
+        if ($anterior && $anterior !== $path) Storage::disk('public')->delete($anterior);
 
         $this->recursoTipoActivo = '';
         $this->recursoArchivo    = null;

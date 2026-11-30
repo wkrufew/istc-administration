@@ -84,44 +84,65 @@
                 <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
                     Carrera <span class="text-red-500">*</span>
                 </label>
-                <select wire:model.live="carreraId"
+                @php $fijada = $this->carreraFijada; @endphp
+                <select wire:model.live="carreraId" @disabled($fijada)
                         class="w-full rounded-xl border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100
-                               shadow-sm focus:border-green-500 focus:ring-green-500 text-sm">
+                               shadow-sm focus:border-green-500 focus:ring-green-500 text-sm
+                               {{ $fijada ? 'bg-gray-100 dark:bg-gray-800 cursor-not-allowed' : '' }}">
                     <option value="">— Selecciona una carrera —</option>
                     @foreach ($this->carreras as $carrera)
                         <option value="{{ $carrera->id }}">{{ $carrera->name }}</option>
                     @endforeach
                 </select>
+                @if ($fijada)
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                        La carrera es la elegida en admisión. Para cambiarla, edítala primero en Aspirantes.
+                    </p>
+                    @if (! $fijada->is_active)
+                        <p class="text-xs text-amber-600 dark:text-amber-400 mt-1">
+                            Esta carrera está desactivada. Revísala en Carreras antes de registrar la validación.
+                        </p>
+                    @endif
+                @endif
                 @error('carreraId')
                     <p class="text-xs text-red-500 mt-1">{{ $message }}</p>
                 @enderror
             </div>
 
-            {{-- Documento validante --}}
+            {{-- Actas de la validación (opcionales: también se pueden subir después desde el detalle) --}}
             <div>
-                <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1.5">
-                    Documento validante
-                    <span class="text-xs font-normal text-gray-400 dark:text-gray-500 ml-1">(PDF, opcional)</span>
+                <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">
+                    Actas de la validación
+                    <span class="text-xs font-normal text-gray-400 dark:text-gray-500 ml-1">(PDF de hasta 5 MB, opcionales)</span>
                 </label>
-                <div class="flex items-center gap-3">
-                    <label class="cursor-pointer flex items-center gap-2 px-4 py-2 rounded-xl border border-dashed
-                                  border-gray-300 dark:border-gray-600 hover:border-green-400 dark:hover:border-green-500
-                                  text-sm text-gray-600 dark:text-gray-400 hover:text-green-600 dark:hover:text-green-400
-                                  transition-colors">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                  d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
-                        </svg>
-                        Subir PDF
-                        <input type="file" wire:model="documento" accept=".pdf" class="hidden">
-                    </label>
-                    @if ($documento)
-                        <span class="text-xs text-green-600 dark:text-green-400 font-medium">
-                            ✓ {{ $documento->getClientOriginalName() }}
-                        </span>
-                    @else
-                        <span class="text-xs text-gray-400 dark:text-gray-500">Sin archivo</span>
-                    @endif
+                <p class="text-xs text-gray-400 dark:text-gray-500 mb-2">Puedes subirlas ahora o después, desde el detalle de la validación.</p>
+                <div class="space-y-2">
+                    @foreach (\App\Models\ConvalidacionDocumento::TIPOS as $tipo => $nombreActa)
+                        <div class="flex flex-wrap items-center gap-3">
+                            <label class="cursor-pointer flex items-center gap-2 px-3 py-1.5 rounded-xl border border-dashed
+                                          border-gray-300 dark:border-gray-600 hover:border-green-400 dark:hover:border-green-500
+                                          text-xs text-gray-600 dark:text-gray-400 hover:text-green-600 dark:hover:text-green-400
+                                          transition-colors">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                          d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
+                                </svg>
+                                {{ $nombreActa }}
+                                <input type="file" wire:model="actasNuevas.{{ $tipo }}" accept="application/pdf,.pdf" class="hidden" x-data x-on:livewire-upload-finish="$el.value = ''" x-on:livewire-upload-error="$el.value = ''">
+                            </label>
+                            <span wire:loading wire:target="actasNuevas.{{ $tipo }}" class="text-xs text-gray-400">Cargando…</span>
+                            @if (! empty($actasNuevas[$tipo]))
+                                <span class="text-xs text-green-600 dark:text-green-400 font-medium">
+                                    ✓ {{ $actasNuevas[$tipo]->getClientOriginalName() }}
+                                </span>
+                                <button type="button" wire:click="$set('actasNuevas.{{ $tipo }}', null)"
+                                        class="text-xs text-gray-400 hover:text-red-500">Quitar</button>
+                            @else
+                                <span class="text-xs text-gray-400 dark:text-gray-500">Sin archivo</span>
+                            @endif
+                            @error("actasNuevas.$tipo") <span class="text-xs text-red-500 w-full">{{ $message }}</span> @enderror
+                        </div>
+                    @endforeach
                 </div>
             </div>
 
@@ -518,15 +539,13 @@
                             </div>
                         </div>
                         <div class="flex items-center gap-2">
-                            @if ($conv->documento_path)
-                                <a href="{{ Storage::url($conv->documento_path) }}"
-                                   target="_blank"
-                                   wire:click.stop
-                                   class="text-xs text-blue-600 dark:text-blue-400 hover:underline px-2 py-1
-                                          rounded-lg hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors">
-                                    Ver acta de validación
-                                </a>
-                            @endif
+                            @php $numActas = $conv->documentos->count(); $totalActas = count(\App\Models\ConvalidacionDocumento::TIPOS); @endphp
+                            <span class="text-xs px-2 py-1 rounded-lg font-medium
+                                {{ $numActas === $totalActas
+                                    ? 'bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300'
+                                    : 'bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300' }}">
+                                Actas {{ $numActas }} de {{ $totalActas }}
+                            </span>
                             <svg class="w-4 h-4 text-gray-400 transition-transform duration-200"
                                  :class="{ 'rotate-180': open }"
                                  fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -543,6 +562,53 @@
                          x-transition:leave-start="opacity-100"
                          x-transition:leave-end="opacity-0"
                          class="border-t border-gray-100 dark:border-gray-700">
+
+                        {{-- Actas de la validación: subir, ver, reemplazar o eliminar --}}
+                        <div class="px-5 py-4 space-y-2">
+                            <p class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">Actas</p>
+                            @foreach (\App\Services\ActaValidacionService::actas($conv) as $tipo => $acta)
+                                @php $doc = $acta['documento']; $campo = "archivosActa.{$conv->id}.{$tipo}"; @endphp
+                                <div wire:key="acta-{{ $conv->id }}-{{ $tipo }}"
+                                     class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 dark:border-gray-700 px-3 py-2">
+                                    <div class="min-w-0">
+                                        <p class="text-sm text-gray-800 dark:text-gray-200">{{ $acta['nombre'] }}</p>
+                                        @if ($doc)
+                                            <p class="text-xs text-gray-400 dark:text-gray-500 truncate">
+                                                {{ $doc->nombre_original }} · {{ $doc->updated_at->format('d/m/Y H:i') }}{{ $doc->subidoPor ? ' · ' . $doc->subidoPor->name : '' }}
+                                            </p>
+                                        @else
+                                            <p class="text-xs text-amber-600 dark:text-amber-400">Pendiente de subir</p>
+                                        @endif
+                                        @error($campo) <p class="text-xs text-red-500">{{ $message }}</p> @enderror
+                                    </div>
+                                    <div class="flex items-center gap-2 text-xs">
+                                        <span wire:loading wire:target="{{ $campo }}" class="text-gray-400">Subiendo…</span>
+                                        @if ($doc)
+                                            <a href="{{ route('administracion.administrativa.convalidaciones.acta', $doc) }}" target="_blank"
+                                               class="px-2 py-1 rounded-lg text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20">Ver</a>
+                                        @endif
+                                        <label class="cursor-pointer px-2 py-1 rounded-lg text-green-700 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-900/20">
+                                            {{ $doc ? 'Reemplazar' : 'Subir PDF' }}
+                                            <input type="file" wire:model="{{ $campo }}" accept="application/pdf,.pdf" class="hidden" x-data x-on:livewire-upload-finish="$el.value = ''" x-on:livewire-upload-error="$el.value = ''">
+                                        </label>
+                                        @if ($doc)
+                                            <button type="button" x-data
+                                                    @click="Swal.fire({
+                                                        title: '¿Eliminar el acta?',
+                                                        text: @js($acta['nombre'] . ' — el archivo se borrará del servidor.'),
+                                                        icon: 'warning', showCancelButton: true,
+                                                        confirmButtonColor: '#dc2626', cancelButtonColor: '#475569',
+                                                        confirmButtonText: 'Sí, eliminar', cancelButtonText: 'Cancelar'
+                                                    }).then(r => { if (r.isConfirmed) $wire.eliminarActa({{ $conv->id }}, @js($tipo)) })"
+                                                    class="px-2 py-1 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">
+                                                Eliminar
+                                            </button>
+                                        @endif
+                                    </div>
+                                </div>
+                            @endforeach
+                        </div>
+
                         @if ($conv->observaciones)
                             <div class="px-5 pt-3 pb-1">
                                 <p class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-0.5">

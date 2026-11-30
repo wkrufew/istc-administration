@@ -420,7 +420,7 @@ class BecasEstudiantes extends Component
 
         $documentoPath = null;
         if ($this->documento) {
-            $documentoPath = $this->documento->store('becas/documentos', 'public');
+            $documentoPath = $this->documento->store('becas/documentos', \App\Support\ArchivoPrivado::DISCO);
         }
 
         $data = [
@@ -456,7 +456,7 @@ class BecasEstudiantes extends Component
         });
 
         if (! $resultado) {
-            if ($documentoPath) Storage::disk('public')->delete($documentoPath);
+            if ($documentoPath) \App\Support\ArchivoPrivado::borrar($documentoPath);
             $this->addError('tipoBecaId', $this->becaId
                 ? 'Esta beca ya no está activa. Asigna una nueva si corresponde.'
                 : 'Este estudiante ya tiene una beca activa. Revoca la actual antes de asignar otra.');

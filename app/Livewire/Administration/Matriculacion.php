@@ -33,6 +33,7 @@ use App\Jobs\EnviarEmailRetiro;
 use App\Jobs\EnviarWhatsappMatricula;
 use App\Services\BeneficiosService;
 use App\Services\CalculoMatriculaService;
+use App\Services\SaldoAFavorService;
 use App\Services\SaldoValidacionService;
 use App\Services\SecuenciaService;
 use App\Services\HabilitacionMatriculaService;
@@ -157,6 +158,8 @@ class Matriculacion extends Component
                 )
             )
             ->where('estado_academico', 'Activo')
+            // La cuenta técnica nunca se matricula (el Administrador sí puede, con su misma cuenta)
+            ->whereDoesntHave('roles', fn($r) => $r->where('name', \App\Support\PerfilUsuario::SUPER_ADMIN))
             ->when(
                 $this->search,
                 fn($q) => $q->where(
@@ -242,6 +245,13 @@ class Matriculacion extends Component
             'materiasArrastradas.materia',
             'matriculas.carrera',
         ])->find($estudianteId);
+
+        // Red de seguridad: la lista ya lo excluye, pero el id llega del navegador
+        if (! $this->estudiante || \App\Support\PerfilUsuario::esSuperAdmin($this->estudiante)) {
+            $this->estudiante = null;
+            $this->dispatch('swal', ['icon' => 'warning', 'title' => 'No se puede matricular', 'text' => 'La cuenta técnica (Super Admin) no se matricula.']);
+            return;
+        }
 
         // Pre-seleccionar carrera más reciente
         $ultimaMatricula = $this->estudiante->matriculas()->where('tipo', '!=', Matricula::TIPO_VALIDACION)->latest()->first();
@@ -382,8 +392,8 @@ class Matriculacion extends Component
     }
 
     /**
-     * Resumen para el último paso del wizard cuando el estudiante viene de admisión:
-     * cómo se aplicará su pago verificado al guardar (mismos criterios que aplicarPagoAdmision).
+     * Datos de admisión para el último paso del wizard: tipo de proceso y estado de su pago.
+     * Cómo se reparte ese pago lo calcula planSaldo().
      */
     #[Computed]
     public function infoAdmision(): ?array
@@ -393,103 +403,149 @@ class Matriculacion extends Component
         $aspirante = $this->estudiante->aspirante()->first();
         if (! $aspirante || $aspirante->estado === 'matriculado') return null;
 
-        // El pago de admisión cubre solo la obligación MATRICULA (la matrícula se cobra siempre completa)
-        $totalMatricula = round(max(0, (float) $this->montoMatricula), 2);
-        $aplicable      = $aspirante->tienePagoAdmisionPorAplicar() && $totalMatricula > 0;
-        $monto          = (float) $aspirante->pago_monto;
-        $aplicado       = $aplicable ? min($monto, $totalMatricula) : 0;
-
         return [
             'es_validacion' => $aspirante->esValidacionConocimientos(),
             'verificado'    => $aspirante->pago_estado === 'verificado',
-            'aplicable'     => $aplicable,
+            'aplicable'     => $aspirante->tienePagoAdmisionPorAplicar(),
             // Verificado antes de registrar monto y método: se completa en Aspirantes
             'sin_monto'     => $aspirante->pagoVerificadoSinMonto(),
             'cedula'        => $this->estudiante->cedula,
-            'monto'         => $monto,
+            'monto'         => (float) $aspirante->pago_monto,
             'metodo'        => $aspirante->pago_metodo,
             'fecha'         => ($aspirante->pago_fecha ?? $aspirante->pago_verificado_at)?->format('d/m/Y'),
-            'aplicado'      => $aplicado,
-            'faltante'      => $aplicable ? max(0, round($totalMatricula - $aplicado, 2)) : $totalMatricula,
-            'excedente'     => $aplicable ? max(0, round($monto - $totalMatricula, 2)) : 0,
         ];
     }
 
     /**
-     * Aplica a la obligación MATRICULA el pago verificado en admisión. Si lo cubre, la
-     * matrícula queda habilitada; si no (validación con semestres exonerados), queda Parcial
-     * con el faltante por cobrar. Se ejecuta dentro de la transacción de guardarMatricula.
-     *
-     * @return array{estado:string, aplicado:float, faltante:float, obligacion_id:int}|null
+     * Vista previa de cómo se aplicará, al guardar, el dinero que el estudiante ya pagó: su pago
+     * de admisión (primera matrícula) y/o su saldo a favor. Mismo reparto que SaldoAFavorService.
+     * null si no tiene nada por aplicar.
      */
-    private function aplicarPagoAdmision(Matricula $matricula, ObligacionesFinanciera $obligacion): ?array
+    #[Computed]
+    public function planSaldo(): ?array
     {
-        $aspirante = Aspirante::where('user_id', $this->estudiante->id)->lockForUpdate()->first();
-        if (! $aspirante || ! $aspirante->tienePagoAdmisionPorAplicar()) return null;
-        if ((float) $obligacion->monto_final <= 0) return null;
+        if (! $this->estudiante || ! $this->carrera_id) return null;
+        $carrera = Carrera::find($this->carrera_id);
+        if (! $carrera) return null;
 
-        $monto = min((float) $aspirante->pago_monto, (float) $obligacion->monto_final);
+        $aspirante   = $this->estudiante->aspirante()->first();
+        $deAdmision  = $aspirante && $aspirante->estado !== 'matriculado' && $aspirante->tienePagoAdmisionPorAplicar();
+        $saldos      = SaldoAFavorService::vigentes($this->estudiante->id);
+        $saldoPrevio = round($saldos->sum(fn($s) => $s->disponible()), 2);
+        $pagoAdmision = $deAdmision ? round((float) $aspirante->pago_monto, 2) : 0;
+        $disponible  = round($pagoAdmision + $saldoPrevio, 2);
+        if ($disponible <= 0) return null;
 
-        $pago = Pago::create([
-            'numero_comprobante' => 'TEMP',
-            'obligacion_id'      => $obligacion->id,
-            'monto'              => $monto,
-            'metodo_pago'        => $aspirante->pago_metodo ?: Pago::METODO_TRANSFERENCIA,
-            'estado'             => Pago::ESTADO_APROBADO,
-            'numero_cuota'       => 1,
-            'fecha_pago'         => $aspirante->pago_fecha ?? $aspirante->pago_verificado_at,
-            'descripcion'        => 'Pago de matrícula realizado en admisión (verificado por secretaría)',
-            'comprobante_path'   => $aspirante->pago_comprobante_path,
-        ]);
-        // PagoObserver::created() ya recalculó el estado de la obligación
-        $pago->update([
-            'numero_comprobante' => 'ISTC-CP-MATRICULA-' . now()->year . '-' . str_pad($pago->id, 5, '0', STR_PAD_LEFT),
-        ]);
+        $matriculaSemestre = round(max(0, (float) $this->montoMatricula), 2);
+        $totalCarrera      = CalculoMatriculaService::matriculaTotalCarrera($carrera);
+        $generada          = CalculoMatriculaService::matriculaGenerada($this->estudiante->id, $carrera->id);
+        $reservaFutura     = max(0, round($totalCarrera - $generada - $matriculaSemestre, 2));
+        $cuotas            = CalculoMatriculaService::dividirEnCuotas(max(0, (float) $this->montoArancel));
 
-        $aspirante->update(['pago_aplicado_id' => $pago->id]);
+        // La inscripción solo existe en la primera matrícula y si su valor en Ajustes es mayor a cero
+        $inscripcion = round(max(0, (float) $this->valorInscripcion), 2);
 
-        // Lo que sobre después de la matrícula se abona a la colegiatura, cuota por cuota
-        $excedente = round((float) $aspirante->pago_monto - $monto, 2);
-        $abonado   = 0;
-        if ($excedente > 0) {
-            $cuotas = ObligacionesFinanciera::where('matricula_id', $matricula->id)
-                ->where('tipo', 'COLEGIATURA')
-                ->whereIn('estado', ['Pendiente', 'Parcial'])
-                ->orderBy('fecha_vencimiento')
-                ->orderBy('id')
-                ->get();
+        // Arrastres y reintegro también habilitan la matrícula: el saldo los cubre después de la matrícula
+        $arrastre  = round(max(0, (float) $this->costoArrastres), 2);
+        $reintegro = $this->tieneReintegro ? round(max(0, (float) $this->montoReintegro), 2) : 0;
 
-            foreach ($cuotas as $cuota) {
-                $abono = min(round($excedente - $abonado, 2), round((float) $cuota->saldo, 2));
-                if ($abono <= 0) break;
+        $reparto = SaldoAFavorService::distribuir($disponible, $matriculaSemestre, $reservaFutura, $cuotas, $inscripcion, $arrastre, $reintegro);
 
-                $pagoCuota = Pago::create([
-                    'numero_comprobante' => 'TEMP',
-                    'obligacion_id'      => $cuota->id,
-                    'monto'              => $abono,
-                    'metodo_pago'        => $aspirante->pago_metodo ?: Pago::METODO_TRANSFERENCIA,
-                    'estado'             => Pago::ESTADO_APROBADO,
-                    'numero_cuota'       => 1,
-                    'fecha_pago'         => $aspirante->pago_fecha ?? $aspirante->pago_verificado_at,
-                    'descripcion'        => 'Excedente del pago de admisión abonado a la colegiatura',
-                    'comprobante_path'   => $aspirante->pago_comprobante_path,
-                ]);
-                $pagoCuota->update([
-                    'numero_comprobante' => 'ISTC-CP-COLEGIATURA-' . now()->year . '-' . str_pad($pagoCuota->id, 5, '0', STR_PAD_LEFT),
-                ]);
-                $abonado = round($abonado + $abono, 2);
-            }
-        }
+        $cubierta  = min($totalCarrera, round(CalculoMatriculaService::matriculaPagada($this->estudiante->id, $carrera->id)
+            + $reparto['matricula'] + $reparto['reserva'], 2));
+        $semestres = max(1, CalculoMatriculaService::semestresCarrera($carrera) - $this->semestresExonerados - $this->semestresYaCursados);
 
-        $habilitada = HabilitacionMatriculaService::verificar($matricula);
+        $primerSaldo = $saldos->first();
+        $fecha = $deAdmision ? ($aspirante->pago_fecha ?? $aspirante->pago_verificado_at) : $primerSaldo?->fecha_pago;
 
         return [
-            'estado'        => $habilitada ? 'Pagado' : 'Parcial',
-            'aplicado'      => $monto,
-            'abonado'       => $abonado,
-            'faltante'      => HabilitacionMatriculaService::saldoPendiente($matricula->id),
-            'obligacion_id' => $obligacion->id,
+            'origen'             => $deAdmision ? 'admision' : 'saldo',
+            'pago_admision'      => $pagoAdmision,
+            'saldo_previo'       => $saldoPrevio,
+            'disponible'         => $disponible,
+            'metodo'             => $deAdmision ? ($aspirante->pago_metodo ?? 'Transferencia') : $primerSaldo?->metodo_pago,
+            'fecha'              => $fecha?->format('d/m/Y'),
+            'matricula_semestre' => $matriculaSemestre,
+            'aplicado'           => $reparto['matricula'],
+            'faltante'           => max(0, round($matriculaSemestre - $reparto['matricula'], 2)),
+            'arrastre'           => $reparto['arrastre'],
+            'arrastre_valor'     => $arrastre,
+            'reintegro'          => $reparto['reintegro'],
+            'reintegro_valor'    => $reintegro,
+            // Lo que falta para habilitar: matrícula + arrastres + reintegro
+            'faltante_habilitar' => max(0, round($matriculaSemestre + $arrastre + $reintegro
+                - $reparto['matricula'] - $reparto['arrastre'] - $reparto['reintegro'], 2)),
+            'inscripcion'        => $reparto['inscripcion'],
+            'inscripcion_valor'  => $inscripcion,
+            'reserva'            => $reparto['reserva'],
+            'cuotas'             => collect($reparto['cuotas'])->map(fn($abono, $n) => [
+                'abono'     => $abono,
+                'valor'     => $cuotas[$n],
+                'pendiente' => max(0, round($cuotas[$n] - $abono, 2)),
+            ])->all(),
+            'abonado_cuotas'     => $reparto['abonado_cuotas'],
+            'sobrante'           => $reparto['sobrante'],
+            'matricula_total'    => $totalCarrera,
+            'matricula_cubierta' => $cubierta,
+            'semestres'          => $semestres,
+            // "N de M matrículas" solo tiene sentido si todas valen lo mismo (sin semestres regulares previos)
+            'matriculas_cubiertas' => ($this->semestresYaCursados === 0 && $matriculaSemestre > 0)
+                ? min($semestres, (int) floor(($cubierta + 0.05) / $matriculaSemestre))
+                : null,
         ];
+    }
+
+    /**
+     * Aplica a la matrícula recién creada el pago verificado en admisión (primera matrícula) o
+     * el saldo a favor que tenga. Reglas en SaldoAFavorService. Dentro de la transacción de
+     * guardarMatricula; null si no había nada por aplicar.
+     */
+    private function aplicarPagoAdmision(Matricula $matricula): ?array
+    {
+        $aspirante = Aspirante::where('user_id', $this->estudiante->id)->first();
+
+        return ($aspirante ? SaldoAFavorService::desdePagoAdmision($aspirante, $matricula) : null)
+            ?? SaldoAFavorService::aplicarAMatricula($matricula);
+    }
+
+    /** Mensaje al guardar: qué se hizo con el dinero que el estudiante ya había pagado. */
+    private function mensajePagoAplicado(array $r): string
+    {
+        $m = fn(float $v) => '$' . number_format($v, 2);
+
+        $partes = [];
+        if ($r['aplicado'] > 0) {
+            $partes[] = $m($r['aplicado']) . ' a la matrícula de este semestre';
+        }
+        if (($r['arrastre'] ?? 0) > 0) {
+            $partes[] = $m($r['arrastre']) . ' a los arrastres';
+        }
+        if (($r['reintegro'] ?? 0) > 0) {
+            $partes[] = $m($r['reintegro']) . ' al reintegro';
+        }
+        if (($r['inscripcion'] ?? 0) > 0) {
+            $partes[] = $m($r['inscripcion']) . ' a la inscripción';
+        }
+        if ($r['reservado'] > 0) {
+            $partes[] = $m($r['reservado']) . ' quedan como pago adelantado de las próximas matrículas';
+        }
+        foreach ($r['cuotas'] as $n => $abono) {
+            $partes[] = $m($abono) . " abonados a la cuota {$n} de colegiatura";
+        }
+        $otro = round($r['queda'] - $r['reservado'], 2);
+        if ($otro > 0) {
+            $partes[] = $m($otro) . ' quedan como saldo a favor';
+        }
+
+        $origen = $r['origen'] === 'admision'
+            ? 'Se aplicó el pago de admisión (' . $m($r['pago_admision']) . '): '
+            : 'Se aplicó el saldo a favor del estudiante: ';
+
+        $texto = $origen . ($partes ? implode('; ', $partes) : 'no había nada por aplicar') . '.';
+
+        return $texto . ($r['estado'] === 'Pagado'
+            ? ' La matrícula quedó habilitada.'
+            : ' Falta cobrar ' . $m($r['faltante']) . ' para habilitarla. El estudiante puede subir su comprobante desde su portal.');
     }
 
     private function convalidacionPendiente(): bool
@@ -766,8 +822,8 @@ class Matriculacion extends Component
      * Calcula los montos base según la carrera seleccionada.
      * Se llama al pasar el paso 1.
      *
-     * Matrícula  = (costo_carrera × 10%) / duracion_semestres  (siempre, sin beca)
-     * Arancel    = base (carrera o convalidación) + reintegro – beca
+     * Matrícula  = 10% del costo de la carrera repartido entre los semestres que cursa (sin beca)
+     * Arancel    = colegiatura del semestre (carrera o Arancel Convalidación) – beca – convenio
      */
     public function calcularMontosPorCarrera()
     {
@@ -776,31 +832,43 @@ class Matriculacion extends Component
 
         $this->detectarConvalidacion();
 
-        $semestresTotal   = CalculoMatriculaService::semestresCarrera($carrera);
-        $fraccionRestante = ($semestresTotal - $this->semestresYaCursados) / $semestresTotal;
-        $semestres        = max(1, $semestresTotal - $this->semestresExonerados - $this->semestresYaCursados);
+        $montos = $this->montosDelSemestre($carrera);
+        $this->montoMatricula = $montos['matricula'];
 
-        $this->montoMatricula = CalculoMatriculaService::matriculaPorSemestre($carrera, $semestres, $fraccionRestante);
+        $this->aplicarCalculoArancel($carrera, $montos['colegiatura']);
+    }
 
-        $this->aplicarCalculoArancel($carrera, $semestres, $fraccionRestante);
+    /** Matrícula y colegiatura del semestre: una sola fuente para el wizard, el guardado y el saldo. */
+    private function montosDelSemestre(Carrera $carrera, ?bool $esConvalidacion = null): array
+    {
+        return CalculoMatriculaService::montosSemestre(
+            $carrera,
+            $this->estudiante?->id,
+            $esConvalidacion ?? $this->esConvalidacion,
+            $this->semestresExonerados,
+            $this->semestresYaCursados
+        );
     }
 
     /**
-     * Helper compartido: calcula base arancel, reintegro y beca,
-     * y actualiza las propiedades correspondientes.
+     * Validación directa en una carrera sin Arancel Convalidación: se cobraría el costo
+     * regular sin que nadie lo note. El wizard lo avisa.
      */
-    private function aplicarCalculoArancel(Carrera $carrera, int $semestres, float $fraccionRestante = 1.0): void
+    #[Computed]
+    public function sinArancelConvalidacion(): bool
     {
-        // Base arancel: convalidación directa usa costo_convalidacion; track normal usa fracción restante
-        if ($this->esConvalidacion
-            && $carrera->costo_convalidacion !== null
-            && (float) $carrera->costo_convalidacion > 0
-        ) {
-            $base = round((float) $carrera->costo_convalidacion * $fraccionRestante / $semestres, 2);
-        } else {
-            $base = round($carrera->costo_carrera * $fraccionRestante / $semestres, 2);
-        }
+        if (! $this->esConvalidacion || ! $this->carrera_id) return false;
+        $carrera = Carrera::find($this->carrera_id);
 
+        return $carrera && ! CalculoMatriculaService::usaArancelConvalidacion($carrera, true);
+    }
+
+    /**
+     * Helper compartido: con la colegiatura base del semestre calcula reintegro, beca y
+     * convenio, y actualiza las propiedades correspondientes.
+     */
+    private function aplicarCalculoArancel(Carrera $carrera, float $base): void
+    {
         // Reintegro: +10% costo_carrera si tiene retiro sin cobrar. Se cobra como obligación
         // REINTEGRO propia (pago inmediato), no dentro del arancel, y sin descuentos.
         $retiroPendiente      = $this->estudiante
@@ -864,12 +932,9 @@ class Matriculacion extends Component
 
         $this->detectarConvalidacion();
 
-        $semestresTotal   = CalculoMatriculaService::semestresCarrera($carrera);
-        $fraccionRestante = ($semestresTotal - $this->semestresYaCursados) / $semestresTotal;
-        $semestres        = max(1, $semestresTotal - $this->semestresExonerados - $this->semestresYaCursados);
-
-        $this->montoMatricula = CalculoMatriculaService::matriculaPorSemestre($carrera, $semestres, $fraccionRestante);
-        $this->aplicarCalculoArancel($carrera, $semestres, $fraccionRestante);
+        $montos = $this->montosDelSemestre($carrera);
+        $this->montoMatricula = $montos['matricula'];
+        $this->aplicarCalculoArancel($carrera, $montos['colegiatura']);
 
         // Créditos: acumular horas brutas de TODAS las materias y dividir una sola vez al final
         // Esto evita pérdida de precisión al redondear créditos individuales antes de sumar
@@ -1024,24 +1089,13 @@ class Matriculacion extends Component
             $fechaFinPeriodo = Carbon::parse(
                 $carreraPeriodo?->fecha_fin ?? $periodoActual?->fecha_fin ?? now()->addMonths(5)->toDateString()
             );
-            $semestresTotal   = CalculoMatriculaService::semestresCarrera($carrera);
-            $fraccionRestante = ($semestresTotal - $this->semestresYaCursados) / $semestresTotal;
-            $semestres        = max(1, $semestresTotal - $this->semestresExonerados - $this->semestresYaCursados);
-
             // ------------------------------------------------------------------
-            // MONTOS
+            // MONTOS — se recalculan aquí: no se confía en lo que quedó en pantalla
             // ------------------------------------------------------------------
-            $montoMatricula = CalculoMatriculaService::matriculaPorSemestre($carrera, $semestres, $fraccionRestante);
-
-            // Base arancel: convalidación directa usa costo_convalidacion; track normal usa fracción restante
-            if ($this->esConvalidacion
-                && $carrera->costo_convalidacion !== null
-                && (float) $carrera->costo_convalidacion > 0
-            ) {
-                $montoArancelBase = round((float) $carrera->costo_convalidacion * $fraccionRestante / $semestres, 2);
-            } else {
-                $montoArancelBase = round($carrera->costo_carrera * $fraccionRestante / $semestres, 2);
-            }
+            $this->detectarConvalidacion();
+            $montos           = $this->montosDelSemestre($carrera);
+            $montoMatricula   = $montos['matricula'];
+            $montoArancelBase = $montos['colegiatura'];
 
             // Reintegro: +10% costo_carrera si hay retiro sin cobrar
             $retiroPendiente = Retiro::where('user_id', $this->estudiante->id)
@@ -1205,7 +1259,8 @@ class Matriculacion extends Component
                 }
             }
 
-            $resultadoAdmision = $this->aplicarPagoAdmision($matricula, $obligMatricula);
+            // Pago de admisión o saldo a favor: matrícula, matrículas futuras y cuotas (en ese orden)
+            $resultadoAdmision = $this->aplicarPagoAdmision($matricula);
 
             // ------------------------------------------------------------------
             // DETALLES: MATERIAS NORMALES
@@ -1299,17 +1354,9 @@ class Matriculacion extends Component
             $caso         = null;
             $mensaje      = 'Matrícula creada. Proceda a registrar el pago.';
 
-            if ($resultadoAdmision && $resultadoAdmision['estado'] === 'Pagado') {
-                $caso    = 'admision_pagada';
-                $mensaje = 'Se aplicó el pago de admisión ($' . number_format($resultadoAdmision['aplicado'], 2) . ') y la matrícula quedó habilitada.'
-                    . ($resultadoAdmision['abonado'] > 0
-                        ? ' El excedente ($' . number_format($resultadoAdmision['abonado'], 2) . ') se abonó a la colegiatura.'
-                        : '');
-            } elseif ($resultadoAdmision) {
-                $caso    = 'admision_parcial';
-                $mensaje = 'Se aplicó el pago de admisión ($' . number_format($resultadoAdmision['aplicado'], 2) . '). '
-                    . 'Falta cobrar $' . number_format($resultadoAdmision['faltante'], 2) . ' de matrícula. '
-                    . 'El estudiante puede subir su comprobante desde su portal; la matrícula se habilitará al completar el pago.';
+            if ($resultadoAdmision) {
+                $caso    = $resultadoAdmision['estado'] === 'Pagado' ? 'admision_pagada' : 'admision_parcial';
+                $mensaje = $this->mensajePagoAplicado($resultadoAdmision);
             }
 
             $this->dispatch('matricula-guardada', [
@@ -1519,12 +1566,10 @@ class Matriculacion extends Component
             $carreraPeriodo->fecha_fin ?? $periodoActual?->fecha_fin ?? now()->addMonths(5)->toDateString()
         );
 
-        $semestresTotal   = CalculoMatriculaService::semestresCarrera($carrera);
-        $fraccionRestante = ($semestresTotal - $this->semestresYaCursados) / $semestresTotal;
-        $semestres        = max(1, $semestresTotal - $this->semestresExonerados - $this->semestresYaCursados);
-
-        $montoMatricula = CalculoMatriculaService::matriculaPorSemestre($carrera, $semestres, $fraccionRestante);
-        $montoBase      = round($carrera->costo_carrera * $fraccionRestante / $semestres, 2);
+        // Caso del saldo: ya está en el track normal, la colegiatura sale del costo de la carrera
+        $montos         = $this->montosDelSemestre($carrera, esConvalidacion: false);
+        $montoMatricula = $montos['matricula'];
+        $montoBase      = $montos['colegiatura'];
 
         // Reintegro por un retiro aún sin cobrar: igual que en la matrícula normal (sin descuentos)
         $retiroPendiente = Retiro::where('user_id', $this->estudiante->id)->where('recargo_cobrado', false)->first();
@@ -1600,6 +1645,9 @@ class Matriculacion extends Component
                     $convenio->update(['periodo_id' => $this->periodo_id]);
                 }
 
+                // Si tiene saldo a favor (pago adelantado), cubre este saldo como cualquier matrícula
+                SaldoAFavorService::aplicarAMatricula($matriculaValidacion);
+
                 return 'ok';
             });
         } catch (\Throwable $e) {
@@ -1649,16 +1697,23 @@ class Matriculacion extends Component
 
         try {
             // Todo o nada: o se invalidan todas las obligaciones del saldo o ninguna
-            $resultado = DB::transaction(function () use ($motivo, $matriculaValidacion) {
+            $devuelto  = 0;
+            $resultado = DB::transaction(function () use ($motivo, $matriculaValidacion, &$devuelto) {
                 Matricula::whereKey($matriculaValidacion->id)->lockForUpdate()->first();
 
                 $obligaciones = SaldoValidacionService::obligacionesVigentes($matriculaValidacion->id);
                 if ($obligaciones->isEmpty()) return 'sin_saldo';
 
+                // Lo que se cubrió con saldo a favor no bloquea: vuelve a ese saldo. Otros pagos sí.
                 $conPagos = Pago::whereIn('obligacion_id', $obligaciones->pluck('id'))
                     ->whereIn('estado', [Pago::ESTADO_APROBADO, Pago::ESTADO_PENDIENTE, Pago::ESTADO_PROCESANDO])
+                    ->whereNull('saldo_a_favor_id')
                     ->exists();
                 if ($conPagos) return 'con_pagos';
+
+                $devuelto = SaldoAFavorService::devolverPagos(
+                    Pago::whereIn('obligacion_id', $obligaciones->pluck('id'))->whereNotNull('saldo_a_favor_id')->get()
+                );
 
                 // Uno por uno para que cada cambio quede en la auditoría
                 foreach ($obligaciones as $obligacion) {
@@ -1725,7 +1780,8 @@ class Matriculacion extends Component
         $this->dispatch('swal', [
             'icon'  => 'success',
             'title' => 'Saldo revertido',
-            'text'  => 'Las obligaciones quedaron invalidadas. Puedes volver a generar el saldo cuando lo necesites.',
+            'text'  => 'Las obligaciones quedaron invalidadas. Puedes volver a generar el saldo cuando lo necesites.'
+                . ($devuelto > 0 ? ' Los $' . number_format($devuelto, 2) . ' que se habían cubierto con su pago adelantado volvieron a su saldo a favor.' : ''),
         ]);
     }
 
@@ -1886,10 +1942,12 @@ class Matriculacion extends Component
         }
 
         try {
-            DB::transaction(function () use ($matricula) {
+            $aFavor = 0.0;
+            DB::transaction(function () use ($matricula, &$aFavor) {
+                // Disco privado: se abre solo con enlace firmado (ArchivoPrivado)
                 $documentoPath = $this->retiroDocumento->store(
                     'retiros/' . $matricula->id,
-                    'public'
+                    \App\Support\ArchivoPrivado::DISCO
                 );
 
                 Retiro::create([
@@ -1917,11 +1975,9 @@ class Matriculacion extends Component
                         ->update(['estado' => 'Arrastrada']);
                 }
 
-                // Uno por uno para que cada cambio quede en la auditoría
-                ObligacionesFinanciera::where('matricula_id', $matricula->id)
-                    ->whereIn('estado', ['Pendiente', 'Parcial', 'Vencido'])
-                    ->get()
-                    ->each(fn($obligacion) => $obligacion->update(['estado' => 'Invalidado']));
+                // Se anulan lo abierto y las cuotas que vencen después del retiro (aunque estén
+                // pagadas por adelantado); lo que pagó de ellas queda a su favor
+                $aFavor = SaldoAFavorService::liberarPorRetiro($matricula, \Illuminate\Support\Carbon::parse($this->retiroFecha));
 
                 // Al retirarse pierde becas y convenios (de cualquier tipo); si se reintegra,
                 // se le vuelven a asignar manualmente. Quedan en su historial.
@@ -1935,7 +1991,8 @@ class Matriculacion extends Component
             $this->dispatch('swal', [
                 'icon'  => 'success',
                 'title' => 'Retiro registrado',
-                'text'  => "El retiro de {$nombre} fue registrado. Si se re-matricula, se aplicará un recargo del 10%.",
+                'text'  => "El retiro de {$nombre} fue registrado. Si se re-matricula, se aplicará un recargo del 10%."
+                    . ($aFavor > 0 ? ' Lo que ya había pagado de las cuotas anuladas ($' . number_format($aFavor, 2) . ') quedó como saldo a favor.' : ''),
                 'timer' => 4000,
             ]);
         } catch (\Throwable $e) {

@@ -35,9 +35,13 @@ trait ReenviaCredenciales
         ]);
     }
 
-    /** Si se muestra el botón: a quien no le aplica (sin rol, estudiante sin matrícula) no se le ofrece. */
+    /**
+     * Si se muestra el botón: a quien no le aplica (sin rol, estudiante sin matrícula) no se le
+     * ofrece, ni cuando la cuenta está protegida para quien consulta (Administrador, Super Admin).
+     */
     public function aplicaReenvioCredenciales(): bool
     {
-        return CredencialesService::tipoAcceso($this->user) !== null;
+        return CredencialesService::tipoAcceso($this->user) !== null
+            && \App\Support\PerfilUsuario::motivoNoPuedeModificar($this->user, 'restablecer la contraseña de') === null;
     }
 }

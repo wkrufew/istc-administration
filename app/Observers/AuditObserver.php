@@ -11,7 +11,7 @@ class AuditObserver
     private static array $excludeFields = [
         'password', 'remember_token', 'two_factor_secret',
         'two_factor_recovery_codes', 'updated_at', 'deleted_at',
-        'numero_comprobante',  // se actualiza TEMP→real en un segundo save; no aporta info relevante en el diff
+        'numero_comprobante',  // se actualiza provisional→real en un segundo save; no aporta info relevante en el diff
     ];
 
     public function created(Model $model): void

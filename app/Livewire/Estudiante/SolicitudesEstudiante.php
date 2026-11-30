@@ -57,10 +57,11 @@ class SolicitudesEstudiante extends Component
     public function enviarSolicitud(): void
     {
         // find() en lugar de findOrFail() — la validación atrapa el caso null/inválido
-        $tipo = TipoSolicitud::find($this->tipoSolicitudId);
+        // Solo tipos activos: uno desactivado por secretaría ya no se puede solicitar
+        $tipo = TipoSolicitud::where('is_active', true)->find((int) $this->tipoSolicitudId);
 
         $rules = [
-            'tipoSolicitudId' => 'required|exists:tipos_solicitudes,id',
+            'tipoSolicitudId' => ['required', 'integer', \Illuminate\Validation\Rule::exists('tipos_solicitudes', 'id')->where('is_active', true)],
             'descripcion'     => 'required|string|min:10|max:1000',
         ];
 
@@ -70,6 +71,7 @@ class SolicitudesEstudiante extends Component
 
         $this->validate($rules, [
             'tipoSolicitudId.required' => 'Seleccione el tipo de solicitud.',
+            'tipoSolicitudId.exists'   => 'Este tipo de solicitud no está disponible.',
             'descripcion.required'     => 'Describa el motivo de su solicitud.',
             'descripcion.min'          => 'La descripción debe tener al menos 10 caracteres.',
             'documento.required'       => 'Este tipo de solicitud requiere adjuntar un documento.',
@@ -79,15 +81,7 @@ class SolicitudesEstudiante extends Component
 
         $documentoPath = null;
         if ($tipo?->requiere_documento && $this->documento) {
-            $user     = Auth::user();
-            $slug     = Str::slug($user->name);
-            $ext      = $this->documento->getClientOriginalExtension();
-            $filename = "{$slug}-solicitud-" . time() . ".{$ext}";
-            $documentoPath = $this->documento->storeAs(
-                'solicitudes-documentos/' . $user->id,
-                $filename,
-                'public'
-            );
+            $documentoPath = \App\Support\ArchivoSeguro::guardar($this->documento, 'solicitudes-documentos/' . Auth::id(), \App\Support\ArchivoPrivado::DISCO, 'solicitud', 'documento');
         }
 
         Solicitud::create([

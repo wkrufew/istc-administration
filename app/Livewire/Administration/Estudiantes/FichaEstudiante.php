@@ -3,6 +3,7 @@
 namespace App\Livewire\Administration\Estudiantes;
 
 use App\Livewire\Concerns\GestionaFotoPerfil;
+use App\Support\PerfilUsuario;
 use App\Livewire\Concerns\ReenviaCredenciales;
 use App\Models\AuditoriaGeneral;
 use App\Models\ExpedienteDocumento;
@@ -88,6 +89,12 @@ class FichaEstudiante extends Component
         return 'editar_usuarios';
     }
 
+    /** Correo, cédula, contraseña y estado de la cuenta no se pueden cambiar aquí (null = sí se pueden). */
+    public function motivoCuentaProtegida(): ?string
+    {
+        return PerfilUsuario::motivoNoPuedeModificar($this->user, 'cambiar el correo, la cédula, la contraseña o el estado de');
+    }
+
     public function cambiarTab(string $tab): void
     {
         if (array_key_exists($tab, self::TABS)) $this->tab = $tab;
@@ -143,6 +150,20 @@ class FichaEstudiante extends Component
     public function guardar(): void
     {
         if ($this->sinPermiso($this->permisoEdicion())) return;
+
+        // Cuenta protegida (p. ej. un Administrador matriculado): correo, cédula, contraseña y estado no se tocan
+        if ($this->motivoCuentaProtegida()) {
+            $this->f['email']  = (string) $this->user->email;
+            $this->f['cedula'] = (string) $this->user->cedula;
+            $this->is_active  = (bool) $this->user->is_active;
+            $this->reset(['password', 'password_confirmation']);
+        }
+        // Nadie se desactiva a sí mismo (misma regla que en Usuarios y Docentes)
+        if ($this->user->is_active && ! $this->is_active
+            && ($motivo = PerfilUsuario::motivoNoPuedeModificar($this->user, 'desactivar'))) {
+            $this->addError('is_active', $motivo);
+            return;
+        }
 
         try {
             $this->validate();
@@ -286,12 +307,15 @@ class FichaEstudiante extends Component
 
     private function historial()
     {
-        $docs = ExpedienteDocumento::where('user_id', $this->user->id)->pluck('id');
+        $docs         = ExpedienteDocumento::where('user_id', $this->user->id)->pluck('id');
+        $validaciones = \App\Models\Convalidacion::where('user_id', $this->user->id)->pluck('id');
 
+        // Ficha, documentos del expediente y actas de validación de conocimientos
         return AuditoriaGeneral::with('usuario:id,name')
             ->where(fn($q) => $q
                 ->where(fn($u) => $u->where('auditable_type', User::class)->where('auditable_id', $this->user->id))
-                ->orWhere(fn($d) => $d->where('auditable_type', ExpedienteDocumento::class)->whereIn('auditable_id', $docs)))
+                ->orWhere(fn($d) => $d->where('auditable_type', ExpedienteDocumento::class)->whereIn('auditable_id', $docs))
+                ->orWhere(fn($v) => $v->where('auditable_type', \App\Models\Convalidacion::class)->whereIn('auditable_id', $validaciones)))
             ->latest('id')->limit(100)->get();
     }
 
@@ -306,6 +330,12 @@ class FichaEstudiante extends Component
             'matriculas'  => $matriculas,
             'carrera'     => $matriculas->first()?->carrera?->name,
             'historial'   => $this->tab === 'historial' ? $this->historial() : collect(),
+            'cuentaProtegida' => $this->motivoCuentaProtegida(),
+            // Actas de validación de conocimientos: solo existen si el estudiante es de validación
+            'validaciones' => $this->tab === 'documentos'
+                ? \App\Models\Convalidacion::with(['carrera:id,name', 'documentos.subidoPor:id,name'])
+                    ->where('user_id', $this->user->id)->orderBy('id')->get()
+                : collect(),
             'revisadaPor' => $this->user->ficha_revisada_por ? User::find($this->user->ficha_revisada_por)?->name : null,
         ]);
     }

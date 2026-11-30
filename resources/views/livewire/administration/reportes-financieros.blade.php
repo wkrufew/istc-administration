@@ -131,6 +131,17 @@
                             <p class="text-gray-400 text-xs mt-1">{{ $s['total_obligaciones'] }} obligaciones</p>
                         </div>
                     </div>
+
+                    @if ($s['adelantado'] > 0)
+                        <div class="mt-3 rounded-xl bg-emerald-400/10 border border-emerald-300/30 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                            <p class="text-sm text-emerald-100">
+                                <span class="font-semibold">Recibido por adelantado:</span>
+                                pagos de admisión de este período que cubren matrículas de los próximos semestres
+                                ({{ $s['estudiantes_adelanto'] }} {{ $s['estudiantes_adelanto'] === 1 ? 'estudiante' : 'estudiantes' }}). Aún no está en las obligaciones de arriba.
+                            </p>
+                            <p class="text-xl font-bold text-emerald-300">${{ number_format($s['adelantado'], 2) }}</p>
+                        </div>
+                    @endif
                 </div>
 
                 {{-- Desglose por tipo --}}
@@ -214,7 +225,125 @@
                         </span>
                     @endif
                 </button>
+                <button wire:click="setTab('cuadre')"
+                    class="px-5 py-2 rounded-lg text-sm font-semibold transition
+                       {{ $tab === 'cuadre'
+                           ? 'bg-white dark:bg-slate-700 shadow text-gray-900 dark:text-gray-100'
+                           : 'text-gray-500 dark:text-slate-400 hover:text-gray-700 dark:hover:text-gray-200' }}">
+                    Cuadre de carrera
+                </button>
             </div>
+
+            {{-- ================================================================
+             TAB CUADRE DE CARRERA
+             ================================================================ --}}
+            @if ($tab === 'cuadre')
+                @php
+                    $usd = fn($v) => '$' . number_format((float) $v, 2);
+                    $tonoCuadre = fn(string $e) => match ($e) {
+                        'cobro_de_mas' => 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
+                        'falta_cobrar' => 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+                        'en_curso'     => 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300',
+                        default        => 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
+                    };
+                    $cuadres = $this->cuadres;
+                @endphp
+
+                <div class="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-700/60 shadow-sm p-4 space-y-3">
+                    <p class="text-sm text-gray-600 dark:text-gray-300">
+                        Compara lo que a cada estudiante le corresponde pagar en <strong>toda la carrera</strong> (matrícula y colegiatura)
+                        con lo que el sistema le ha generado. Sirve para encontrar cobros repetidos o saldos que faltan. Es de toda la carrera, no solo del período.
+                    </p>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <input type="text" wire:model.live.debounce.400ms="busqueda" placeholder="Buscar por nombre o cédula…"
+                            class="rounded-lg border-gray-300 dark:border-slate-600 dark:bg-slate-800 dark:text-gray-100 text-sm w-64">
+                        <select wire:model.live="filtroCuadre"
+                            class="rounded-lg border-gray-300 dark:border-slate-600 dark:bg-slate-800 dark:text-gray-100 text-sm">
+                            <option value="problemas">Solo con descuadre (cobro de más o falta cobrar)</option>
+                            <option value="todos">Todos los estudiantes</option>
+                        </select>
+                        <span wire:loading wire:target="setTab, filtroCuadre, busqueda" class="text-xs text-gray-400">Revisando…</span>
+                    </div>
+                </div>
+
+                @if ($cuadres->isNotEmpty())
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-700/60 shadow-sm overflow-hidden">
+                        <div class="overflow-x-auto">
+                            <table class="min-w-full text-sm tabular-nums">
+                                <thead class="bg-gray-50 dark:bg-slate-800 text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                                    <tr>
+                                        <th class="px-4 py-3 text-left font-semibold">Estudiante</th>
+                                        <th class="px-4 py-3 text-left font-semibold">Proceso</th>
+                                        <th class="px-4 py-3 text-right font-semibold">Matrícula<br><span class="normal-case font-normal">generado / corresponde</span></th>
+                                        <th class="px-4 py-3 text-right font-semibold">Colegiatura<br><span class="normal-case font-normal">generado / corresponde</span></th>
+                                        <th class="px-4 py-3 text-right font-semibold">Saldo a favor</th>
+                                        <th class="px-4 py-3 text-left font-semibold">Estado</th>
+                                        <th class="px-4 py-3"></th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-gray-100 dark:divide-slate-800 text-gray-700 dark:text-gray-200">
+                                    @foreach ($cuadres as $fila)
+                                        <tr wire:key="cuadre-{{ $fila['estudiante']->id }}">
+                                            <td class="px-4 py-3">
+                                                <p class="font-semibold text-gray-900 dark:text-gray-100">{{ $fila['estudiante']->name }}</p>
+                                                <p class="text-xs text-gray-400">{{ $fila['estudiante']->cedula }}</p>
+                                            </td>
+                                            <td class="px-4 py-3 text-xs">{{ $fila['proceso'] }}</td>
+                                            <td class="px-4 py-3 text-right">
+                                                {{ $usd($fila['matricula']['generado'] + $fila['matricula']['reservado']) }} / {{ $usd($fila['matricula']['esperado']) }}
+                                                @if (abs($fila['matricula']['diferencia']) > \App\Services\CuadreCarreraService::TOLERANCIA)
+                                                    <span class="block text-xs {{ $fila['matricula']['diferencia'] > 0 ? 'text-red-600' : 'text-amber-600' }}">
+                                                        {{ $fila['matricula']['diferencia'] > 0 ? '+' : '' }}{{ $usd($fila['matricula']['diferencia']) }}
+                                                    </span>
+                                                @endif
+                                            </td>
+                                            <td class="px-4 py-3 text-right">
+                                                {{ $usd($fila['colegiatura']['generado']) }} / {{ $usd($fila['colegiatura']['esperado']) }}
+                                                @if (abs($fila['colegiatura']['diferencia']) > \App\Services\CuadreCarreraService::TOLERANCIA)
+                                                    <span class="block text-xs {{ $fila['colegiatura']['diferencia'] > 0 ? 'text-red-600' : 'text-amber-600' }}">
+                                                        {{ $fila['colegiatura']['diferencia'] > 0 ? '+' : '' }}{{ $usd($fila['colegiatura']['diferencia']) }}
+                                                    </span>
+                                                @endif
+                                            </td>
+                                            <td class="px-4 py-3 text-right">{{ $fila['saldo_favor'] > 0 ? $usd($fila['saldo_favor']) : '—' }}</td>
+                                            <td class="px-4 py-3">
+                                                <span class="px-2.5 py-1 rounded-full text-xs font-semibold {{ $tonoCuadre($fila['estado']) }}">{{ $fila['estado_texto'] }}</span>
+                                            </td>
+                                            <td class="px-4 py-3 text-right whitespace-nowrap">
+                                                <button wire:click="toggleCuadre({{ $fila['estudiante']->id }})" class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline">
+                                                    {{ $expandedCuadre === $fila['estudiante']->id ? 'Ocultar' : 'Detalle' }}
+                                                </button>
+                                                <a href="{{ route('administracion.administrativa.obligaciones.index', ['estudiante' => $fila['estudiante']->id]) }}"
+                                                   class="ml-3 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline">Obligaciones</a>
+                                            </td>
+                                        </tr>
+                                        @if ($expandedCuadre === $fila['estudiante']->id)
+                                            <tr wire:key="cuadre-det-{{ $fila['estudiante']->id }}">
+                                                <td colspan="7" class="px-4 pb-4 bg-gray-50 dark:bg-slate-800/40">
+                                                    <x-cuadre-carrera :cuadre="$fila" class="mt-3" />
+                                                </td>
+                                            </tr>
+                                        @endif
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                        <p class="px-4 py-3 text-xs text-gray-400 border-t border-gray-100 dark:border-slate-800">
+                            {{ $cuadres->count() }} {{ $cuadres->count() === 1 ? 'estudiante' : 'estudiantes' }}.
+                            Compara con el precio actual de la carrera: si el precio cambió durante la carrera de un estudiante, aparecerá como descuadre.
+                        </p>
+                    </div>
+                @else
+                    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-gray-200 dark:border-slate-700 py-16 text-center">
+                        <p class="font-bold text-gray-700 dark:text-gray-200">
+                            {{ $filtroCuadre === 'todos' ? 'No hay estudiantes con matrículas en esta carrera' : 'Sin descuadres' }}
+                        </p>
+                        <p class="text-sm text-gray-400 mt-1">
+                            {{ $filtroCuadre === 'todos' ? 'Prueba con otra búsqueda.' : 'A ningún estudiante se le cobró de más ni le falta cobrar.' }}
+                        </p>
+                    </div>
+                @endif
+            @endif
 
             {{-- ================================================================
              TAB OBLIGACIONES
@@ -505,7 +634,7 @@
                                                                             </td>
                                                                             <td
                                                                                 class="py-2 text-right font-bold text-gray-900 dark:text-gray-100">
-                                                                                ${{ number_format($pago->monto, 2) }}
+                                                                                {{ $pago->paso_a_saldo ? 'A saldo a favor' : '$' . number_format($pago->monto, 2) }}
                                                                             </td>
                                                                             <td class="py-2 text-center text-gray-500 dark:text-slate-400">
                                                                                 {{ $pago->numero_cuota ? "Cuota {$pago->numero_cuota}" : '—' }}

@@ -503,7 +503,7 @@
                                 <label class="block text-xs font-medium text-slate-500 mb-1.5">Certificado CONADIS <span class="text-slate-400">(opcional si aún no lo tienes)</span></label>
                                 @if($certPath)
                                 <div class="mb-2">
-                                    <a href="{{ Storage::url($certPath) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                                    <a href="{{ \App\Support\ArchivoPrivado::url($certPath) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
                                         <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
                                         Ver certificado actual
                                     </a>
@@ -781,7 +781,7 @@
                         <p class="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{{ $aspirante->cedula_observacion }}</p>
                         @endif
                         @if($aspirante->cedula_path)
-                        <a href="{{ Storage::url($aspirante->cedula_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                        <a href="{{ \App\Support\ArchivoPrivado::url($aspirante->cedula_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
                             <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
                             Ver documento
                         </a>
@@ -816,7 +816,7 @@
                         <p class="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{{ $aspirante->bachiller_observacion }}</p>
                         @endif
                         @if($aspirante->bachiller_path)
-                        <a href="{{ Storage::url($aspirante->bachiller_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                        <a href="{{ \App\Support\ArchivoPrivado::url($aspirante->bachiller_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
                             <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
                             Ver documento
                         </a>
@@ -860,7 +860,7 @@
                             <p class="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{{ $aspirante->habilitante_observacion }}</p>
                             @endif
                             @if($aspirante->habilitante_path)
-                            <a href="{{ Storage::url($aspirante->habilitante_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                            <a href="{{ \App\Support\ArchivoPrivado::url($aspirante->habilitante_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
                                 <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
                                 Ver documento
                             </a>
@@ -963,7 +963,7 @@
                         <p class="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{{ $aspirante->pago_observacion }}</p>
                         @endif
                         @if($aspirante->pago_comprobante_path)
-                        <a href="{{ Storage::url($aspirante->pago_comprobante_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                        <a href="{{ \App\Support\ArchivoPrivado::url($aspirante->pago_comprobante_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
                             <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
                             Ver comprobante
                         </a>
@@ -1020,7 +1020,7 @@
                                 <p class="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{{ $aspirante->hoja_vida_observacion }}</p>
                                 @endif
                                 @if($aspirante->hoja_vida_path)
-                                <a href="{{ Storage::url($aspirante->hoja_vida_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                                <a href="{{ \App\Support\ArchivoPrivado::url($aspirante->hoja_vida_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
                                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
                                     Ver documento
                                 </a>
@@ -1058,7 +1058,7 @@
                                 <p class="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{{ $aspirante->cert_laborales_observacion }}</p>
                                 @endif
                                 @if($aspirante->cert_laborales_path)
-                                <a href="{{ Storage::url($aspirante->cert_laborales_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                                <a href="{{ \App\Support\ArchivoPrivado::url($aspirante->cert_laborales_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
                                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
                                     Ver documento
                                 </a>
@@ -1096,7 +1096,7 @@
                                 <p class="text-xs text-red-600 bg-red-50 rounded-lg px-3 py-2">{{ $aspirante->cert_cursos_observacion }}</p>
                                 @endif
                                 @if($aspirante->cert_cursos_path)
-                                <a href="{{ Storage::url($aspirante->cert_cursos_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                                <a href="{{ \App\Support\ArchivoPrivado::url($aspirante->cert_cursos_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
                                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
                                     Ver documento
                                 </a>
@@ -1131,7 +1131,7 @@
                                     @endif
                                 </div>
                                 @if($aspirante->mecanizado_iess_path)
-                                <a href="{{ Storage::url($aspirante->mecanizado_iess_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
+                                <a href="{{ \App\Support\ArchivoPrivado::url($aspirante->mecanizado_iess_path) }}" target="_blank" class="text-xs text-blue-600 hover:underline flex items-center gap-1">
                                     <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
                                     Ver documento
                                 </a>

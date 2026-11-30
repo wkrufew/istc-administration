@@ -46,9 +46,7 @@ class NormasAprobadasController extends Controller
         if ($request->hasFile('file')) {
             $file = $request->file('file');
             $slug = Str::slug($request->title); // convierte título a slug
-            $filename = $slug . '-' . time() . '.' . $file->getClientOriginalExtension();
-
-            $validated['file'] = $file->storeAs('normas-aprobadas', $filename, 'public');
+            $validated['file'] = \App\Support\ArchivoSeguro::guardar($file, 'normas-aprobadas', 'public', $slug, 'file');
         }
 
         NormasAprobada::create($validated);
@@ -78,16 +76,10 @@ class NormasAprobadasController extends Controller
         ])->validate();
 
         if ($request->hasFile('file')) {
-            // Eliminar archivo anterior si existe
-            if ($document->file && Storage::disk('public')->exists($document->file)) {
-                Storage::disk('public')->delete($document->file);
-            }
-
-            $file = $request->file('file');
-            $slug = Str::slug($request->title);
-            $filename = $slug . '-' . time() . '.' . $file->getClientOriginalExtension();
-
-            $validated['file'] = $file->storeAs('normas-aprobadas', $filename, 'public');
+            // Primero el nuevo; el anterior se borra solo si el nuevo se guardó
+            $anterior = $document->file;
+            $validated['file'] = \App\Support\ArchivoSeguro::guardar($request->file('file'), 'normas-aprobadas', 'public', Str::slug($request->title), 'file');
+            if ($anterior) Storage::disk('public')->delete($anterior);
         }
 
         $document->update($validated);

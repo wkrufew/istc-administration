@@ -17,17 +17,7 @@ class AvisosController extends Controller
         $periodoActivo = Periodo::periodoActivoGlobal();
         if (! $periodoActivo) return collect();
 
-        return AsignacionDocente::where('periodo_id', $periodoActivo->id)
-            ->whereExists(function ($query) use ($userId, $periodoActivo) {
-                $query->select(DB::raw(1))
-                    ->from('detalle_matriculas')
-                    ->join('matriculas', 'matriculas.id', '=', 'detalle_matriculas.matricula_id')
-                    ->whereColumn('detalle_matriculas.materia_id', 'asignacion_docentes.materia_id')
-                    ->whereColumn('detalle_matriculas.paralelo_id', 'asignacion_docentes.paralelo_id')
-                    ->where('matriculas.user_id', $userId)
-                    ->where('matriculas.periodo_id', $periodoActivo->id);
-            })
-            ->pluck('id');
+        return AsignacionDocente::idsDelEstudiante($userId, $periodoActivo->id);
     }
 
     public function index(Request $request)
@@ -43,7 +33,8 @@ class AvisosController extends Controller
         }
 
         $withRelations = ['asignacionDocente.materia', 'asignacionDocente.paralelo', 'asignacionDocente.docente'];
-        $limitePasados = (int) $request->get('limite_pasados', 10);
+        // Entre 1 y 50: nadie puede pedir miles de registros de una vez
+        $limitePasados = min(50, max(1, (int) $request->get('limite_pasados', 10)));
 
         $futuros = Aviso::with($withRelations)
             ->whereIn('asignacion_docente_id', $ids)
@@ -75,10 +66,8 @@ class AvisosController extends Controller
             'docente'     => $a->asignacionDocente?->docente?->name,
         ];
 
-        $totalNoLeidos = Aviso::whereIn('asignacion_docente_id', $ids)
-            ->where('fecha_aviso', '>=', now()->startOfDay())
-            ->whereDoesntHave('lecturas', fn($q) => $q->where('user_id', $userId))
-            ->count();
+        // Los no leídos son los futuros sin lectura: ya están cargados, no hace falta otra consulta
+        $totalNoLeidos = $futuros->where('leido', false)->count();
 
         $totalPasados = Aviso::whereIn('asignacion_docente_id', $ids)
             ->where('fecha_aviso', '<', now()->startOfDay())
@@ -125,12 +114,12 @@ class AvisosController extends Controller
             ->where('fecha_aviso', '>=', now()->startOfDay())
             ->pluck('id');
 
-        foreach ($avisoIds as $avisoId) {
-            AvisoLectura::firstOrCreate(
-                ['aviso_id' => $avisoId, 'user_id' => $userId],
-                ['leido_at' => now()]
-            );
-        }
+        // Un solo INSERT para todos; los ya leídos se saltan (índice único aviso_id + user_id)
+        $ahora = now();
+        AvisoLectura::insertOrIgnore($avisoIds->map(fn($avisoId) => [
+            'aviso_id' => $avisoId, 'user_id' => $userId, 'leido_at' => $ahora,
+            'created_at' => $ahora, 'updated_at' => $ahora,
+        ])->all());
 
         return response()->json([
             'success' => true,
