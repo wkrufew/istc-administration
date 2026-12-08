@@ -134,6 +134,23 @@ test('el traslado mueve solo lo personal, no pisa nada, actualiza el expediente 
     expect($exp->fresh()->disco)->toBe('public');
 });
 
+test('el traslado incluye los documentos del personal y las validaciones antiguas, y el expediente sigue abriéndolos', function () {
+    $u = User::factory()->create();
+    Storage::disk('public')->put('documentos-personal/cv.pdf', '%PDF-1.4 cv');
+    Storage::disk('public')->put('convalidaciones/vieja.pdf', 'validacion');
+    $exp = ExpedienteDocumento::create(['user_id' => $u->id, 'tipo' => 'hoja_vida', 'archivo_path' => 'documentos-personal/cv.pdf',
+        'disco' => 'public', 'nombre_original' => 'cv.pdf', 'estado' => 'aprobado', 'origen' => 'secretaria', 'vigente' => true]);
+
+    Artisan::call('archivos:privatizar');
+
+    foreach (['documentos-personal/cv.pdf', 'convalidaciones/vieja.pdf'] as $r) {
+        Storage::disk('local')->assertExists($r);
+        Storage::disk('public')->assertMissing($r);
+    }
+    expect($exp->fresh()->disco)->toBe('local');
+    expect(Storage::disk($exp->fresh()->disco)->get($exp->archivo_path))->toBe('%PDF-1.4 cv');
+});
+
 test('app: el historial trae el enlace firmado del comprobante y abre', function () {
     [$u, $ob] = apEstudianteConCuota();
     $pago = PagoEstudianteService::registrar($u, $ob->id, ['monto' => 50, 'metodo_pago' => 'Transferencia'],

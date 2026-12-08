@@ -7,8 +7,8 @@ use Illuminate\Support\Facades\URL;
 
 /**
  * Archivos personales que no deben abrirse con un enlace público: comprobantes de pago,
- * documentos de admisión (cédula, título, CONADIS…), solicitudes, retiros, becas, convenios y
- * prácticas. Se guardan en el disco privado ('local', storage/app/private) y se abren solo con un
+ * documentos de admisión (cédula, título, CONADIS…), solicitudes, retiros, becas, convenios,
+ * prácticas, validaciones y documentos del personal. Se guardan en el disco privado ('local', storage/app/private) y se abren solo con un
  * enlace firmado que vence (ArchivoPrivadoController): lo genera la pantalla que ya está
  * autorizada para mostrarlo (el estudiante dueño, secretaría, la app con su sesión) y nadie puede
  * cambiarlo para ver otro archivo ni usarlo después de vencido.
@@ -34,6 +34,8 @@ final class ArchivoPrivado
         'convenios/',
         'practicas/',
         'comunitarias/',
+        'convalidaciones/',          // actas de validación y documentos validantes antiguos
+        'documentos-personal/',      // cédula, hoja de vida, SENESCYT y contratos del personal (anteriores al expediente)
     ];
 
     public static function esPrivada(?string $ruta): bool
