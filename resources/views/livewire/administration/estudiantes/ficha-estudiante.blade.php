@@ -346,21 +346,29 @@
                     $cambios = collect(($h->valores_despues ?? []))->except(['user_id', 'documento', 'estudiante_id']);
                     $esDoc = $h->auditable_type === \App\Models\ExpedienteDocumento::class;
                     $esActa = $h->auditable_type === \App\Models\Convalidacion::class;
+                    // La validación completa eliminada por error (sus actas tienen la clave 'acta')
+                    $esValidacionEliminada = $esActa && $h->evento === 'deleted' && ! isset($h->valores_despues['acta']);
+                    if ($esValidacionEliminada) {
+                        $cambios = collect($h->valores_despues ?? [])->except(['estudiante_id'])
+                            ->merge(collect($h->valores_antes ?? [])->except(['estudiante']));
+                        $esActa = false;
+                    }
                 @endphp
                 <div class="px-6 py-3 border-b border-slate-100 dark:border-slate-700 last:border-0 text-sm">
                     <p class="text-xs text-slate-400">
                         {{ $h->created_at?->format('d/m/Y H:i') }} · {{ $h->usuario?->name ?? 'Sistema' }}
                         @if ($esDoc) · <span class="font-semibold text-slate-500 dark:text-slate-300">{{ $h->valores_despues['documento'] ?? 'Documento' }}</span> @endif
                         @if ($esActa) · <span class="font-semibold text-slate-500 dark:text-slate-300">Acta de validación de conocimientos</span> @endif
-                        @if ($h->evento === 'deleted') · <span class="text-red-500 font-semibold">{{ $esActa ? 'eliminada' : 'eliminado definitivamente' }}</span> @endif
+                        @if ($esValidacionEliminada) · <span class="font-semibold text-slate-500 dark:text-slate-300">Validación de conocimientos</span> @endif
+                        @if ($h->evento === 'deleted') · <span class="text-red-500 font-semibold">{{ ($esActa || $esValidacionEliminada) ? 'eliminada' : 'eliminado definitivamente' }}</span> @endif
                     </p>
                     <ul class="mt-1 space-y-0.5">
                         @foreach ($cambios as $campo => $nuevo)
-                            @php $anterior = $h->valores_antes[$campo] ?? null; @endphp
+                            @php $anterior = $esValidacionEliminada ? null : ($h->valores_antes[$campo] ?? null); @endphp
                             <li class="text-slate-700 dark:text-slate-200">
                                 <span class="text-slate-500 dark:text-slate-400">{{ F::ETIQUETAS[$campo] ?? (['accion' => 'Acción'][$campo] ?? ucfirst(str_replace('_', ' ', $campo))) }}:</span>
                                 @if ($anterior !== null && $anterior !== '') <span class="line-through text-slate-400">{{ \Illuminate\Support\Str::limit((string) $anterior, 60) }}</span> → @endif
-                                {{ \Illuminate\Support\Str::limit((string) ($nuevo ?? '—'), 80) }}
+                                {{ \Illuminate\Support\Str::limit((string) ($nuevo ?? '—'), $esValidacionEliminada ? 400 : 80) }}
                             </li>
                         @endforeach
                     </ul>

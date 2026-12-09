@@ -371,12 +371,11 @@ class AnularMatricula extends Component
         }
 
         if ($matricula->tipo === Matricula::TIPO_VALIDACION) {
-            $posteriores = Matricula::where('user_id', $matricula->user_id)
-                ->where('tipo', '!=', Matricula::TIPO_VALIDACION)
-                ->where('id', '>', $matricula->id)
-                ->exists();
-            if ($posteriores) {
-                return 'El estudiante ya tiene matrículas regulares posteriores a esta validación de conocimientos; anularla borraría las notas convalidadas en las que se basan.';
+            // Mismas reglas que "Eliminar validación": matrículas regulares o prácticas posteriores
+            $desde = Convalidacion::where('matricula_id', $matricula->id)->value('created_at') ?? $matricula->created_at;
+            $dependencias = \App\Services\EliminarValidacionService::dependenciasPosteriores($matricula->user_id, $matricula->id, $desde);
+            if ($dependencias) {
+                return implode(' ', $dependencias);
             }
 
             // Lo cubierto con saldo a favor no bloquea: al anular vuelve a ese saldo

@@ -310,12 +310,16 @@ class FichaEstudiante extends Component
         $docs         = ExpedienteDocumento::where('user_id', $this->user->id)->pluck('id');
         $validaciones = \App\Models\Convalidacion::where('user_id', $this->user->id)->pluck('id');
 
-        // Ficha, documentos del expediente y actas de validación de conocimientos
+        // Ficha, documentos del expediente y validación de conocimientos (sus actas y, si se
+        // eliminó por error, ese registro). Una validación eliminada ya no existe: sus registros
+        // se reconocen por el estudiante que guardan
         return AuditoriaGeneral::with('usuario:id,name')
             ->where(fn($q) => $q
                 ->where(fn($u) => $u->where('auditable_type', User::class)->where('auditable_id', $this->user->id))
                 ->orWhere(fn($d) => $d->where('auditable_type', ExpedienteDocumento::class)->whereIn('auditable_id', $docs))
-                ->orWhere(fn($v) => $v->where('auditable_type', \App\Models\Convalidacion::class)->whereIn('auditable_id', $validaciones)))
+                ->orWhere(fn($v) => $v->where('auditable_type', \App\Models\Convalidacion::class)->whereIn('auditable_id', $validaciones))
+                ->orWhere(fn($e) => $e->where('auditable_type', \App\Models\Convalidacion::class)
+                    ->where('valores_despues->estudiante_id', $this->user->id)))
             ->latest('id')->limit(100)->get();
     }
 

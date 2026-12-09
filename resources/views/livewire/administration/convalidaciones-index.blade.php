@@ -197,14 +197,30 @@
                             </td>
                             {{-- Acciones --}}
                             <td class="px-5 py-3.5 text-right">
-                                <a href="{{ route('administracion.administrativa.convalidacion.conocimiento', $conv->user_id) }}"
-                                   wire:navigate
-                                   class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg
-                                          border border-gray-200 dark:border-gray-600 text-xs font-medium
-                                          text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800
-                                          hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
-                                    Ver detalle
-                                </a>
+                                <div class="inline-flex items-center gap-1.5">
+                                    <a href="{{ route('administracion.administrativa.convalidacion.conocimiento', $conv->user_id) }}"
+                                       wire:navigate
+                                       class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg
+                                              border border-gray-200 dark:border-gray-600 text-xs font-medium
+                                              text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800
+                                              hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
+                                        Ver detalle
+                                    </a>
+                                    @can('gestionar_matriculas')
+                                        <button type="button" wire:click="abrirEliminar({{ $conv->id }})"
+                                                title="Eliminar una validación registrada por error"
+                                                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium
+                                                       text-red-600 dark:text-red-400 border border-red-200 dark:border-red-500/20
+                                                       bg-red-50/60 dark:bg-red-900/10 hover:bg-red-50 dark:hover:bg-red-900/20
+                                                       hover:border-red-300 transition-colors">
+                                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                                      d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                                            </svg>
+                                            Eliminar
+                                        </button>
+                                    @endcan
+                                </div>
                             </td>
                         </tr>
                     @endforeach
@@ -352,6 +368,152 @@
                                 </svg>
                             </button>
                         @endforeach
+                    @endif
+                </div>
+            </div>
+        </div>
+    @endif
+
+    {{-- ══ MODAL ELIMINAR VALIDACIÓN ══ --}}
+    @if ($eliminarId && ($val = $this->validacionAEliminar))
+        @php
+            $bloqueos     = $this->bloqueosEliminar;
+            $codigoVal    = \App\Services\EliminarValidacionService::codigo($val);
+            $actasSubidas = $val->documentos;
+        @endphp
+        <div class="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div class="absolute inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-sm" wire:click="cerrarEliminar"></div>
+
+            <div class="relative w-full max-w-lg max-h-[92vh] flex flex-col bg-white dark:bg-gray-800 rounded-2xl shadow-2xl
+                        border border-gray-100 dark:border-gray-700 overflow-hidden">
+
+                {{-- Encabezado --}}
+                <div class="flex items-start justify-between gap-4 px-5 py-4 border-b border-gray-100 dark:border-gray-700">
+                    <div>
+                        <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Eliminar validación de conocimientos</h3>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                            Para corregir un registro hecho por error. Después se puede registrar de nuevo.
+                        </p>
+                    </div>
+                    <button type="button" wire:click="cerrarEliminar"
+                            class="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                        </svg>
+                    </button>
+                </div>
+
+                <div class="px-5 py-4 space-y-4 overflow-y-auto">
+
+                    {{-- Lo que se va a borrar --}}
+                    <div class="rounded-xl border border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 p-4 text-sm space-y-2">
+                        <div class="flex items-start justify-between gap-3">
+                            <div class="min-w-0">
+                                <p class="font-semibold text-gray-900 dark:text-gray-100 truncate">{{ $val->estudiante?->name ?? '—' }}</p>
+                                <p class="text-xs text-gray-500 dark:text-gray-400">C.C.: {{ $val->estudiante?->cedula ?? '—' }}</p>
+                            </div>
+                            <span class="font-mono text-xs font-semibold px-2 py-1 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-200 whitespace-nowrap">
+                                {{ $codigoVal }}
+                            </span>
+                        </div>
+                        <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                            <dt class="text-gray-500 dark:text-gray-400">Carrera</dt>
+                            <dd class="text-gray-800 dark:text-gray-200">{{ $val->carrera?->name ?? '—' }}</dd>
+                            <dt class="text-gray-500 dark:text-gray-400">Período</dt>
+                            <dd class="text-gray-800 dark:text-gray-200">{{ $val->periodo?->code ?? '—' }}</dd>
+                            <dt class="text-gray-500 dark:text-gray-400">Registrada</dt>
+                            <dd class="text-gray-800 dark:text-gray-200">{{ $val->registradoPor?->name ?? '—' }} · {{ $val->created_at?->format('d/m/Y H:i') }}</dd>
+                            <dt class="text-gray-500 dark:text-gray-400">Actas</dt>
+                            <dd class="text-gray-800 dark:text-gray-200">
+                                @forelse ($actasSubidas as $acta)
+                                    {{ \App\Models\ConvalidacionDocumento::TIPOS[$acta->tipo] ?? $acta->tipo }}@if (! $loop->last), @endif
+                                @empty
+                                    Ninguna
+                                @endforelse
+                            </dd>
+                        </dl>
+                        <div>
+                            <p class="text-xs text-gray-500 dark:text-gray-400 mb-1">Materias y notas ({{ $val->detalles->count() }})</p>
+                            <ul class="max-h-36 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-700 rounded-lg border border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-800">
+                                @foreach ($val->detalles as $d)
+                                    <li class="flex items-center justify-between gap-3 px-3 py-1.5 text-xs">
+                                        <span class="text-gray-700 dark:text-gray-200 min-w-0 truncate">{{ $d->materia?->name ?? 'Materia ' . $d->materia_id }}</span>
+                                        <span class="flex items-center gap-2 flex-shrink-0 tabular-nums">
+                                            <span class="font-semibold text-gray-800 dark:text-gray-100">{{ number_format((float) $d->nota, 2) }}</span>
+                                            <span class="px-1.5 py-0.5 rounded font-semibold {{ $d->estado === 'Aprobado' ? 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300' : 'bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400' }}">
+                                                {{ $d->estado }}
+                                            </span>
+                                        </span>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    </div>
+
+                    {{-- Verificaciones --}}
+                    @if (empty($bloqueos))
+                        <div class="rounded-xl border border-green-200 dark:border-green-500/20 bg-green-50 dark:bg-green-900/10 p-4">
+                            <ul class="space-y-1 text-xs text-green-800 dark:text-green-300">
+                                <li>✓ Sin matrículas creadas después de esta validación</li>
+                                <li>✓ Sin prácticas registradas después de esta validación</li>
+                                <li>✓ Sin saldo, pagos, saldo a favor ni retiros</li>
+                            </ul>
+                            <p class="mt-2 text-sm font-semibold text-green-800 dark:text-green-300">
+                                Nada depende de esta validación. Se puede eliminar.
+                            </p>
+                        </div>
+                    @else
+                        <div class="rounded-xl border border-red-200 dark:border-red-500/20 bg-red-50 dark:bg-red-900/10 p-4">
+                            <p class="text-sm font-semibold text-red-700 dark:text-red-300">No se puede eliminar todavía:</p>
+                            <ul class="mt-2 space-y-1.5 text-xs text-red-700 dark:text-red-300">
+                                @foreach ($bloqueos as $b)
+                                    <li class="flex gap-2"><span aria-hidden="true">✗</span><span>{{ $b }}</span></li>
+                                @endforeach
+                            </ul>
+                            <p class="mt-2 text-xs text-red-600/80 dark:text-red-400/80">Cuando se resuelva, vuelve a abrir esta ventana.</p>
+                        </div>
+                    @endif
+
+                    {{-- Confirmación --}}
+                    @if (empty($bloqueos))
+                        <div class="space-y-3">
+                            <p class="text-xs text-gray-600 dark:text-gray-400">
+                                Se borran la validación, su matrícula interna, las notas de cada materia y las actas.
+                                Queda registrado en la auditoría con el motivo.
+                            </p>
+                            <div>
+                                <label for="motivoEliminar" class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Motivo</label>
+                                <textarea id="motivoEliminar" wire:model="motivoEliminar" rows="2" maxlength="500"
+                                          placeholder="Ej: se eligieron materias equivocadas"
+                                          class="w-full rounded-xl border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 text-sm focus:border-red-500 focus:ring-red-500"></textarea>
+                            </div>
+                            <div>
+                                <label for="codigoEliminar" class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+                                    Para confirmar, escribe el código <span class="font-mono font-semibold text-gray-900 dark:text-gray-100">{{ $codigoVal }}</span>
+                                </label>
+                                <input id="codigoEliminar" type="text" wire:model="codigoEliminar" autocomplete="off"
+                                       class="w-full rounded-xl border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 font-mono text-sm focus:border-red-500 focus:ring-red-500">
+                            </div>
+                        </div>
+                    @endif
+
+                    @error('eliminar')
+                        <p class="text-sm text-red-600 dark:text-red-400">{{ $message }}</p>
+                    @enderror
+                </div>
+
+                {{-- Pie --}}
+                <div class="flex justify-end gap-2 px-5 py-3 border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/30">
+                    <button type="button" wire:click="cerrarEliminar"
+                            class="px-4 py-2 rounded-xl text-sm font-medium text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
+                        {{ empty($bloqueos) ? 'Cancelar' : 'Cerrar' }}
+                    </button>
+                    @if (empty($bloqueos))
+                        <button type="button" wire:click="confirmarEliminar" wire:loading.attr="disabled" wire:target="confirmarEliminar"
+                                class="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 transition-colors">
+                            <span wire:loading.remove wire:target="confirmarEliminar">Eliminar validación</span>
+                            <span wire:loading wire:target="confirmarEliminar">Eliminando…</span>
+                        </button>
                     @endif
                 </div>
             </div>

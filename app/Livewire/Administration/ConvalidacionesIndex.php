@@ -6,6 +6,8 @@ use App\Models\Carrera;
 use App\Models\Convalidacion;
 use App\Models\Periodo;
 use App\Models\User;
+use App\Services\EliminarValidacionService;
+use App\Traits\WithAuthorization;
 use Livewire\Attributes\Computed;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -13,11 +15,16 @@ use Livewire\Attributes\Layout;
 
 class ConvalidacionesIndex extends Component
 {
-    use WithPagination;
+    use WithPagination, WithAuthorization;
 
     // Modal de búsqueda
     public bool   $modalAbierto = false;
     public string $busqueda     = '';
+
+    // Modal de eliminar una validación registrada por error
+    public ?int   $eliminarId     = null;
+    public string $codigoEliminar = '';
+    public string $motivoEliminar = '';
 
     // Filtros del listado
     public string $filtroEstado          = '';
@@ -54,6 +61,93 @@ class ConvalidacionesIndex extends Component
             route('administracion.administrativa.convalidacion.conocimiento', ['userId' => $userId]),
             navigate: true
         );
+    }
+
+    // ── Eliminar validación ───────────────────────────────────────────────────
+
+    public function abrirEliminar(int $id): void
+    {
+        if ($this->sinPermiso('gestionar_matriculas')) return;
+
+        $this->resetErrorBag();
+        $this->eliminarId     = Convalidacion::whereKey($id)->exists() ? $id : null;
+        $this->codigoEliminar = '';
+        $this->motivoEliminar = '';
+        unset($this->validacionAEliminar, $this->bloqueosEliminar);
+    }
+
+    public function cerrarEliminar(): void
+    {
+        $this->reset(['eliminarId', 'codigoEliminar', 'motivoEliminar']);
+        $this->resetErrorBag();
+        unset($this->validacionAEliminar, $this->bloqueosEliminar);
+    }
+
+    public function confirmarEliminar(): void
+    {
+        if ($this->sinPermiso('gestionar_matriculas')) return;
+
+        $convalidacion = $this->validacionAEliminar;
+        if (! $convalidacion) {
+            $this->cerrarEliminar();
+            return;
+        }
+
+        $codigo = EliminarValidacionService::codigo($convalidacion);
+        $nombre = $convalidacion->estudiante?->name;
+
+        try {
+            EliminarValidacionService::eliminar($convalidacion, $this->codigoEliminar, $this->motivoEliminar);
+        } catch (\DomainException $e) {
+            // Puede haber cambiado algo desde que se abrió el modal: se vuelve a revisar
+            unset($this->bloqueosEliminar);
+            $this->addError('eliminar', $e->getMessage());
+            return;
+        } catch (\Throwable $e) {
+            // Nada se guardó (todo va en una transacción)
+            \Illuminate\Support\Facades\Log::error('Eliminar validación de conocimientos', ['convalidacion_id' => $convalidacion->id, 'error' => $e->getMessage()]);
+            $this->addError('eliminar', 'No se pudo eliminar por un error inesperado. No se borró nada; avisa al administrador del sistema.');
+            return;
+        }
+
+        $this->cerrarEliminar();
+        unset($this->convalidaciones, $this->stats);
+        // Si era la última de la página, volver a la anterior para no mostrar el listado vacío
+        if ($this->convalidaciones->isEmpty() && $this->getPage() > 1) {
+            $this->previousPage();
+            unset($this->convalidaciones);
+        }
+        $this->dispatch('swal', [
+            'icon'  => 'success',
+            'title' => 'Validación eliminada',
+            'text'  => "Se eliminó la validación {$codigo}" . ($nombre ? " de {$nombre}" : '') . '. Ya se puede registrar de nuevo.',
+        ]);
+    }
+
+    /** La validación del modal, con lo que se va a borrar. */
+    #[Computed]
+    public function validacionAEliminar(): ?Convalidacion
+    {
+        if (! $this->eliminarId) return null;
+
+        return Convalidacion::with([
+            'estudiante:id,name,cedula',
+            'carrera:id,name',
+            'periodo:id,code',
+            'registradoPor:id,name',
+            'matricula:id,code',
+            'detalles.materia:id,name',
+            'documentos',
+        ])->find($this->eliminarId);
+    }
+
+    /** @return list<string> lo que impide eliminarla (vacío = se puede) */
+    #[Computed]
+    public function bloqueosEliminar(): array
+    {
+        $convalidacion = $this->validacionAEliminar;
+
+        return $convalidacion ? EliminarValidacionService::bloqueos($convalidacion) : [];
     }
 
     // ── Computed ──────────────────────────────────────────────────────────────
