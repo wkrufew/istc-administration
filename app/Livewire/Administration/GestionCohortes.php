@@ -32,10 +32,22 @@ class GestionCohortes extends Component
     {
         return [
             'nombre'                     => 'required|string|max:255',
-            'fecha_inicio_matriculacion' => 'nullable|date',
-            'fecha_inicio_clases'        => 'nullable|date',
+            // Un campo de fecha con algo escrito pero incompleto o inválido (p. ej. 31/02) llega
+            // vacío desde el navegador: por eso es obligatoria y el mensaje pide una fecha completa
+            'fecha_inicio_matriculacion' => 'required|date',
+            'fecha_inicio_clases'        => 'nullable|date|after_or_equal:fecha_inicio_matriculacion',
             'estado'                     => 'required|in:abierto,cerrado',
             'descripcion'                => 'nullable|string|max:1000',
+        ];
+    }
+
+    protected function messages(): array
+    {
+        return [
+            'fecha_inicio_matriculacion.required' => 'Ingresa una fecha completa y válida (día, mes y año).',
+            'fecha_inicio_matriculacion.date'     => 'Ingresa una fecha completa y válida (día, mes y año).',
+            'fecha_inicio_clases.date'            => 'Ingresa una fecha completa y válida (día, mes y año).',
+            'fecha_inicio_clases.after_or_equal'  => 'El inicio de clases no puede ser antes del inicio de matrícula.',
         ];
     }
 
@@ -79,6 +91,10 @@ class GestionCohortes extends Component
         if ($this->sinPermiso('gestionar_cohortes')) return;
 
         $data = $this->validate();
+
+        // Los opcionales vacíos se guardan como NULL: MySQL rechaza '' en una columna de fecha
+        $data['fecha_inicio_clases'] = $data['fecha_inicio_clases'] ?: null;
+        $data['descripcion']         = trim((string) $data['descripcion']) ?: null;
 
         if ($this->isEditing && $this->editingId) {
             $cohorte = Cohorte::findOrFail($this->editingId);
